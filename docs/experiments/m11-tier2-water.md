@@ -389,3 +389,28 @@ simulated time; seed 2310).
 - **Δt error:** the gap keeps falling. Expected about −1.1 (first order) or −1.5 ×1e-4 Eh per
   molecule (second order, from the two points so far).
 - **Something else:** the gap levels off near −2.
+
+Result (4625 s wall; 20 000 rows; same units and σ as above):
+
+| Δt | E_vir | E_prim | ⟨V⟩ | prim − vir |
+|---|---|---|---|---|
+| 0.25 fs | 239.68 ± 0.26 | 235.19 ± 0.57 | 107.77 ± 0.18 | −4.49 ± 0.61 |
+| 0.125 fs | 239.32 ± 0.21 | 237.20 ± 0.60 | 107.51 ± 0.15 | −2.12 ± 0.62 |
+| 0.0625 fs | 238.77 ± 0.41 | 238.92 ± 0.62 | 107.07 ± 0.32 | +0.14 ± 0.64 |
+
+Weighted fits of the gap against Δt:
+
+| Model | Fit | χ² (dof) |
+|---|---|---|
+| Constant | −2.22 ± 0.36 | 27.6 (2) |
+| b·Δt² | b = −75 ± 9 /fs² | 2.9 (2) |
+| a + b·Δt | a = +1.3 ± 0.8 | 0.85 (1) |
+| a + b·Δt² | a = −0.24 ± 0.53 | 2.7 (1) |
+
+- **The gap is a Δt error that vanishes as Δt → 0.** A constant is excluded, and every model that
+  allows Δt dependence puts the gap at Δt = 0 within 2σ of zero. Three points do not fix the order.
+- **The virial estimator is within 2σ of H4 at all three Δt** (deviations +0.1 %, −0.1 %, −0.3 %).
+- The plan's statics rule is satisfied by the virial estimator. The primitive estimator's
+  deviation is a Δt artefact of the sampler, not a wrong ensemble or an unconverged P. It is
+  recorded as QUESTIONS.md Q43 for a possible engine milestone. The study does not change the
+  engine.
