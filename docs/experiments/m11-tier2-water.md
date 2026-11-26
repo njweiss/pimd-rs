@@ -353,3 +353,12 @@ so fewer segments cost little precision against the 30 cm⁻¹ allowance.
 
 Production does not start until the owner decides on: the primitive-estimator gap (3c), the Δt
 check (3e), and the segment count (budget).
+
+### 2026-11-25 Diagnostic: primitive − virial gap against Δt (owner chose option (i))
+
+Design, fixed before the run: statics T = 300 K, P = 128, N = 64, Δt = 0.125 fs, the same
+simulated time as T300_P128 (2000 + 10 000 steps; seed 2310), cueq f32 batched.
+- If the gap is a Δt error of order Δt², it should fall from −4.5e-4 ± 0.6e-4 to about −1.1e-4 Eh
+  per molecule.
+- If it stays near −4.5e-4, Δt is ruled out. The f32 forces and the thermostat are the next
+  candidates.
