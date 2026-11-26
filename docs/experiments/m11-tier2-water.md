@@ -1,7 +1,7 @@
 # M11 study, tier 2: dynamics failure modes in gas-phase H₂O (MACE-OFF23 small)
 
-Status: **plan approved (owner, 2026-11-16); pilot complete; production on hold for an owner
-decision (statics rule triggered, budget over the cap; see the pilot steps 3–4 log entry).** Experiment flow: this plan is
+Status: **plan approved (owner, 2026-11-16); pilot complete; production running (started
+2026-11-26).** Experiment flow: this plan is
 committed before any measurement; the log is appended as runs happen; results and writeup cite
 the log. No engine change: the engine is used as merged (main at 9161d43).
 
@@ -414,3 +414,27 @@ Weighted fits of the gap against Δt:
   deviation is a Δt artefact of the sampler, not a wrong ensemble or an unconverged P. It is
   recorded as QUESTIONS.md Q43 for a possible engine milestone. The study does not change the
   engine.
+
+### 2026-11-26 Production matrix (owner: "Start it")
+
+Owner decisions on the pilot's three open items:
+- **Statics rule:** satisfied by the virial estimator. The primitive gap is a Δt artefact (Q43).
+- **Δt:** stays at 0.25 fs for classical, RPMD and TRPMD. The Q4 Δt/2 run carries the 3 cm⁻¹ pilot
+  difference into the threshold.
+- **Segments:** 4 per run, not 10, to fit the cap (change rule: segments).
+
+Script `studies/m11-dynamics-failure/production_t2.sh`, batched cueq f32, N = 64, lag grid
+0.5 fs, n_lags 4001, outputs under `out/tier2/prod/`:
+
+| Group | P | Δt (fs) | Runs | Seeds |
+|---|---|---|---|---|
+| 300 K classical / RPMD / TRPMD | 1 / 64 / 64 | 0.25 | 2 each | 2401–2403, 2411–2413 |
+| 300 K PA-CMD (Ω 16 000) | 64 | 0.1 | 2 | 2404, 2414 |
+| Q4: RPMD P×2, PA-CMD P×2 | 128 | 0.25 / 0.1 | 1 each | 2441, 2442 |
+| Q4: RPMD Δt/2, PA-CMD Ω 32 000 | 64 | 0.125 / 0.05 | 1 each | 2443, 2444 |
+| 150 K classical / RPMD / TRPMD | 1 / 128 / 128 | 0.25 | 2 each | 2451–2453, 2461–2463 |
+| 150 K PA-CMD (Ω 16 000) | 128 | 0.05 | 2 | 2454, 2464 |
+
+The PA-CMD Δt follows tier 1's rule, ∝ 1/Ω and ∝ T. Projected wall time is 48.5 h, against about
+59 h left of the cap. The 150 K PA-CMD runs go last, so they can be cut if the projection slips.
+Configs will be copied to `configs/tier2/` as runs finish.
