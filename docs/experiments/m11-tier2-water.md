@@ -381,3 +381,11 @@ above E_min, ×1e-4; H4 = 239.45):
   estimator does not. This is consistent with the free-ring-polymer-step effect named in the
   pilot entry. A residual of another origin is not excluded at this precision (2.7σ for the
   trend).
+
+### 2026-11-25 Diagnostic, third point: Δt = 0.0625 fs (owner request)
+
+Design, fixed before the run: as above, at Δt = 0.0625 fs (4000 + 20 000 steps, the same
+simulated time; seed 2310).
+- **Δt error:** the gap keeps falling. Expected about −1.1 (first order) or −1.5 ×1e-4 Eh per
+  molecule (second order, from the two points so far).
+- **Something else:** the gap levels off near −2.
