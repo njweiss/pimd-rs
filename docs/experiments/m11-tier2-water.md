@@ -362,3 +362,22 @@ simulated time as T300_P128 (2000 + 10 000 steps; seed 2310), cueq f32 batched.
   per molecule.
 - If it stays near −4.5e-4, Δt is ruled out. The f32 forces and the thermostat are the next
   candidates.
+
+Result (2368 s wall; 10 000 rows; σ from the integrated autocorrelation time; Eh per molecule
+above E_min, ×1e-4; H4 = 239.45):
+
+| Δt | E_vir | E_prim | ⟨V⟩ | prim − vir |
+|---|---|---|---|---|
+| 0.25 fs (T300_P128) | 239.68 ± 0.26 | 235.19 ± 0.57 | 107.77 ± 0.18 | −4.49 ± 0.61 |
+| 0.125 fs | 239.32 ± 0.21 | 237.20 ± 0.60 | 107.51 ± 0.15 | −2.12 ± 0.62 |
+
+- **The gap depends on Δt.** It shrinks by 2.37 ± 0.87 (2.7σ), a factor of 2.1. That lies between
+  first order (2×) and second order (4×). The Δt² prediction of −1.1 is 1.6σ away.
+- **Extrapolation to Δt = 0:** +0.2 (first order) or −1.3 ± 0.8 (second order). Either is
+  consistent with no gap within 2σ.
+- **The virial estimator does not move** (Δ 0.36 ± 0.33). Both values are within 1σ of H4. ⟨V⟩
+  moves by 0.26 ± 0.23.
+- **Reading:** a Δt error of the sampler that the primitive estimator feels and the virial
+  estimator does not. This is consistent with the free-ring-polymer-step effect named in the
+  pilot entry. A residual of another origin is not excluded at this precision (2.7σ for the
+  trend).
