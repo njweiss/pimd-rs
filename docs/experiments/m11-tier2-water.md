@@ -1,7 +1,6 @@
 # M11 study, tier 2: dynamics failure modes in gas-phase H₂O (MACE-OFF23 small)
 
-Status: **plan approved (owner, 2026-11-16); pilot complete; production running (started
-2026-11-26).** Experiment flow: this plan is
+Status: **tier 2 complete (2026-11-28); results and writeup below, awaiting owner review.** Experiment flow: this plan is
 committed before any measurement; the log is appended as runs happen; results and writeup cite
 the log. No engine change: the engine is used as merged (main at 9161d43).
 
@@ -438,3 +437,166 @@ Script `studies/m11-dynamics-failure/production_t2.sh`, batched cueq f32, N = 64
 The PA-CMD Δt follows tier 1's rule, ∝ 1/Ω and ∝ T. Projected wall time is 48.5 h, against about
 59 h left of the cap. The 150 K PA-CMD runs go last, so they can be cut if the projection slips.
 Configs will be copied to `configs/tier2/` as runs finish.
+
+### 2026-11-26 – 11-28 Production runs
+
+- All 20 runs finished with rc 0. The queue was stopped twice at the owner's request:
+  - On 11-26, the interrupted run `q4_T300_pa-cmd_P128` was rerun from scratch (≈ 2 h lost).
+  - On 11-27, the queue was stopped between runs after `T150_pa-cmd_r0` finished; nothing was
+    lost.
+
+  The queue logs are kept as `production_t2.run1.log` and `production_t2.run2.log` next to
+  `production_t2.log`.
+- Wall time:
+
+  | Part | Wall time |
+  |---|---|
+  | Production | 49.1 h |
+  | Δt diagnostic | 1.9 h |
+  | Pilot steps 3–4 | 10.1 h |
+  | Lost rerun | ≈ 2 h |
+  | Pilot steps 1–2 | ≈ 1 h |
+  | **Total** | **≈ 64 h** (cap 72 h) |
+
+- Configs are in `configs/tier2/prod_*.toml`.
+- No molecule entered a hole: the minimum V − E_min per molecule is ≥ +4.9e-4 Eh in every group.
+
+## Results
+
+Numbers from `analyse_t2.py` (results/tier2/production.txt and .json) and the figure from
+`plot_spectra_t2.py` (results/tier2/spectra.png). σ is the standard error over 2 replicas (4
+segments × 64 molecules each). Deviations are centre minus reference in cm⁻¹: bend against
+ν2 = 1560.6, stretch against the Y-4-weighted ν1/ν3 mean of 3728.2.
+
+**Q4 sensitivities** (300 K, one run each, |Δ centre| against the matching production group):
+
+| Change | Bend | Stretch |
+|---|---|---|
+| RPMD P 64 → 128 | 1.2 | 0.3 |
+| RPMD Δt 0.25 → 0.125 fs | 2.4 | 4.0 |
+| PA-CMD P 64 → 128 | 0.7 | 2.5 |
+| PA-CMD Ω 16 000 → 32 000 cm⁻¹ | 0.5 | 10.3 |
+
+- PA-CMD is adiabatic at Ω = 16 000 by the plan's test (10.3 < 30).
+- The threshold is 30 + 5σ + the largest sensitivity of the method's family, per band:
+  - RPMD's sensitivities (bend 2.4, stretch 4.0) are used for RPMD, TRPMD and classical, which had
+    no Q4 runs of their own (tier 1 did the same for TRPMD).
+  - PA-CMD's (bend 0.7, stretch 10.3) are used for PA-CMD.
+  - The sensitivities were measured at 300 K and are applied at 150 K too. Ω and P were not
+    rechecked at 150 K.
+
+**Band centres** (F = failure by the plan's rule):
+
+| T | Method | Bend dev. | thr. | Stretch dev. | thr. | Stretch width | Weight 1000–1260 |
+|---|---|---|---|---|---|---|---|
+| 300 K | Classical | +55.1 ± 0.9 **F** | 36.9 | +133.4 ± 2.1 **F** | 44.5 | 116.3 | 0.000 |
+| 300 K | RPMD | −16.3 ± 1.9 | 41.9 | +41.4 ± 1.3 **F** | 40.5 | 129.0 | 0.003 |
+| 300 K | TRPMD | −9.7 ± 0.8 | 36.4 | +12.0 ± 0.2 | 35.0 | 144.1 | 0.007 |
+| 300 K | PA-CMD | −15.7 ± 0.1 | 31.2 | −99.9 ± 0.6 **F** | 43.3 | 133.2 | 0.002 |
+| 150 K | Classical | +64.8 ± 0.7 **F** | 35.9 | +158.0 ± 1.6 **F** | 42.0 | 90.2 | 0.000 |
+| 150 K | RPMD | −13.8 ± 0.2 | 33.4 | +36.0 ± 1.1 | 39.5 | 129.2 | 0.038 |
+| 150 K | TRPMD | −16.0 ± 0.8 | 36.4 | +16.7 ± 0.7 | 37.5 | 135.8 | 0.017 |
+| 150 K | PA-CMD | −61.4 ± 0.6 **F** | 33.7 | −154.4 ± 0.2 **F** | 41.3 | 176.1 | 0.005 |
+
+**Spectral features** (figure; local maxima and weights from the replica-averaged spectra, as
+fractions of the weight above 1000 cm⁻¹):
+- **150 K PA-CMD stretch.** The band has left its window. Only 10 % of the weight remains in
+  ν1 − 300 … ν3 + 300, and 51 % lies at 2500–3380 cm⁻¹, peaking near 3150. The full-range centre
+  above 2500 cm⁻¹ is 3227.1 ± 1.1, i.e. −501 from the stretch reference. Tier 1's 100 K S2 band
+  moved in the same way.
+- **150 K RPMD.** A broad shoulder at about 1100–1380 cm⁻¹ carries 3.8 % of the weight below 1260
+  (classical 0.0 %, TRPMD 1.7 %). It sits on ω₂ = 1310 cm⁻¹ (P = 128) and below the bend. It
+  pulls the RPMD bend window's width to 119.6, against TRPMD's 107.6.
+- **300 K RPMD.** Nothing comparable: 0.3 % below 1260 cm⁻¹. There is a weak maximum at 1347,
+  inside the bend window, near ω₁ = 1310.
+- **Peaks are not used.** The quantum bend bands are flat-topped rotational contours, and their
+  three-bin peaks move by up to 170 cm⁻¹ between neighbouring maxima.
+
+**Statics in the production runs** (virial energy above E_min per molecule against H4):
+- All quantum groups are within 1 %: −0.06 to −0.78 %, consistent with the pilot's finite-P values.
+- The exception is the single RPMD Δt/2 run at −2.0 %. RPMD's NVE segments scatter by about 1.2 %
+  each, so one 4-segment run has σ ≈ 0.6 % and this is ≈ 3σ.
+
+## Writeup
+
+**Q1 (where the bands are).**
+- TRPMD is the only method inside the allowance in both bands at both temperatures: stretch +12
+  and +17, bend −10 and −16 cm⁻¹.
+- RPMD's stretch is +41 (300 K) and +36 (150 K). At 300 K that is a failure by 0.9 cm⁻¹; at 150 K
+  it passes. Not repeated.
+- Classical is blue in both bands at both temperatures: stretch +133 and +158, bend +55 and +65.
+  At 150 K it approaches the harmonic stretch, the Y-4 harmonic mean being 3895.6 cm⁻¹.
+- PA-CMD is red, and much more so at 150 K.
+- Every quantum bend centre is 10–16 cm⁻¹ below ν2 except PA-CMD at 150 K. That common offset is
+  within the contour allowance, so no finding is read into it.
+
+**Q2 (PA-CMD).** Yes, and it grows at the lower temperature, as in tier 1.
+- Stretch: −100 cm⁻¹ at 300 K. At 150 K it is −154 inside the window, but the band has largely
+  left the window: the full-range centre is −501 and the peak is near 3150.
+- Bend: −16 at 300 K (within the allowance) and −61 at 150 K (a failure).
+- Doubling Ω or P at 300 K moves the stretch by 10 and 2.5 cm⁻¹. The shift is therefore not an
+  adiabaticity or P artefact at 300 K. At 150 K this was not rechecked.
+
+**Q3 (RPMD spurious features).**
+- At 150 K (P = 128), RPMD puts a broad feature on ω₂ ≈ 1310 cm⁻¹, below the bend.
+- TRPMD halves it and removes the maxima: 3.8 % → 1.7 % of the weight below 1260 cm⁻¹.
+- At 300 K, where ω₁ = 1310 sits just below the bend, the feature is only a weak maximum (1347).
+- TRPMD's cost is modest here: the stretch is 5–12 % broader than RPMD's, far less than tier 1's
+  1.8–15×.
+- The plan's single "spurious" fraction does not separate the two methods (0.093 against 0.086 at
+  150 K), because TRPMD's broader tails count as spurious too. The region weight above is the
+  usable measure.
+
+**Q4 (convergence and cost).**
+- P: the virial is within 1 % at P = 64 (300 K) and 128 (150 K). Doubling P moves the centres by
+  ≤ 2.5 cm⁻¹.
+- Δt 0.25 fs moves RPMD centres by ≤ 4 cm⁻¹ against 0.125 fs.
+- The primitive estimator needs a smaller Δt at large P (Q43).
+- PA-CMD's Δt follows tier 1's rule and was stable at both temperatures.
+- Cost per step with the batched cueq f32 client, N = 64 molecules:
+
+  | Run | ms per step |
+  |---|---|
+  | Classical | 36.7 |
+  | P = 64 | 98 |
+  | P = 128 | 194 |
+
+  That is ≈ 0.024 ms per molecule-bead for intramolecular-only edges. PA-CMD costs 2.5× (300 K)
+  and 5× (150 K) RPMD's wall time for the same simulated time, through its smaller Δt.
+- Tier 3 (liquid water) adds intermolecular edges and periodic cells, so these numbers are a lower
+  bound.
+
+**Hypotheses.**
+- **H1 (classical blue shift, the bend much less): supported.** Stretch +133/+158 (inside the
+  expected +100 to +170), bend +55/+65.
+- **H2 (PA-CMD red, more so at 150 K; the bend shifts much less): supported for the stretch.** The
+  bend shifts much less at 300 K (−16), but at 150 K it is itself a failure (−61).
+- **H3 (RPMD weight near ω_k at one or more temperatures; TRPMD removes it and broadens): partly
+  supported.**
+  - Supported: the feature at ω₂ at 150 K, and TRPMD suppressing it.
+  - Not supported in size: the broadening is small.
+- **H4 (quantum statics match H4 once P is converged): supported for the virial estimator** (pilot
+  and production). The primitive estimator's Δt bias is recorded in Q43.
+
+**Repeated failures** (the plan's definition: both temperatures, or both bands, with the same sign):
+1. The classical blue shift, in both bands at both temperatures.
+2. The PA-CMD stretch red shift, at both temperatures, growing about 1.5× in-window or 5× full-range
+   from 300 to 150 K. At 150 K it is joined by a bend red shift.
+
+Single failures: RPMD's stretch at 300 K (+41.4 against 40.5, marginal) and PA-CMD's bend at
+150 K.
+
+**Against tier 1.**
+- Carried over to a real three-mode molecule on a machine-learned surface:
+  - the ordering classical > RPMD > TRPMD ≈ reference > PA-CMD for the stretch;
+  - PA-CMD's growth with falling T, with its band leaving the window at low T;
+  - RPMD's spurious internal-mode feature, which appears at the temperature where an ω_k nears a
+    band.
+- Weaker in water: TRPMD's broadening, and RPMD's stretch shift at the lower temperature (+36
+  against tier 1's +40/+12).
+
+**Owner decisions needed.**
+- Accept these results.
+- Decide whether to check PA-CMD's Ω and P at 150 K (one Ω = 32 000 run at Δt 0.025 fs is ≈ 18 h,
+  beyond the remaining ≈ 8 h of the cap).
+- Q43 (the primitive estimator's Δt bias).
