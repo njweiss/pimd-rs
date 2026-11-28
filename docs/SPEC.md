@@ -4,7 +4,7 @@ Authoritative. Rules carry IDs (e.g. `RP-3`); briefs, tests and reviews cite the
 
 ## 0. Purpose and non-goals
 
-A validated, open-source path-integral MD (PIMD/RPMD) engine in Rust with a model-agnostic potential interface, used later for an ML-RPMD study. Correctness is demonstrated against analytic results and reference codes (LAMMPS, OpenMM, i-PI).
+A validated, open-source path-integral MD (PIMD/RPMD) engine in Rust with a model-agnostic potential interface, used for ML-PIMD and ML-RPMD studies (M6c, M8b, M11). Correctness is demonstrated against analytic results and reference codes (LAMMPS, OpenMM, i-PI).
 
 Non-goals: training MLIPs, a general-purpose MD package, electrostatics (Ewald/PME), holonomic constraints, GUI/workflow tooling, Python bindings (deferred until an analysis need appears).
 
@@ -147,13 +147,16 @@ Ring-polymer dynamics for Kubo-transformed time-correlation functions of the cen
 | M6 | In-process torch backend (spike first), MACE-OFF23 adapter, gas-phase ML-RPMD study | engine: A/B/C; study: experiment log |
 | M7 | Dynamics: M7a RPMD and TRPMD (T-4, Y-1 … Y-5), centroid time-correlation functions; M7b PA-CMD (Y-6, Y-7) | A/B/C |
 | M8 | Solvated ligand (NMA in water, full MACE-OFF, no ML/MM): spike; M8a bead-chunked MACE, xyz input; M8b study | spike: experiment; M8a: A/B/C; M8b: experiment log |
+| M9 | M9a MACE export interface v2 (reference energies in f64); M9b `pimd-traj` trajectory export | A/B/C |
+| M10 | Profiling spike; M10a supported MACE socket client, e3nn or cuEquivariance (K-7) | spike: experiment; M10a: A/B/C |
+| M11 | Study of dynamics failure modes: tier 1 Morse OH (exact reference), tier 2 gas-phase H₂O with MACE-OFF23 | experiment log; no engine change |
 
 Notes for later milestones:
 
-- Para-H₂ with Silvera-Goldman is a stretch inside R1 or M4 follow-up, only after parameters are cross-verified from at least two independent sources.
+- Para-H₂ with Silvera-Goldman was left optional and has not been done; it needs parameters cross-verified from at least two independent sources.
 - MACE-OFF23 weights are not shipped; the repo only interfaces with a user-downloaded file. The owner confirmed the licence (2026-11-01): the README may cite the model while weights and exports stay out of the repository.
-- M7 validation ladder: harmonic Kubo-transformed autocorrelation (exact); P = 1 equals classical; 1D double well vs exact eigenstate correlation functions; literature para-H₂/neon diffusion and VACF.
+- M7 validation as done: harmonic Kubo-transformed autocorrelation (exact); P = 1 equals classical; 1D double well and liquid neon vs i-PI (RPMD, TRPMD, PA-CMD). The literature para-H₂ rung was not done.
 
 ## 12. Open questions
 
-- Reference-code version pins in the pixi lockfile.
+None here. Reference-code versions are pinned in `pixi.lock`; open items are tracked in `docs/QUESTIONS.md`.

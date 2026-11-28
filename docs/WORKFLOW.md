@@ -71,7 +71,7 @@ The implementer never changes a signature unilaterally.
 
 ## Phase C: review (`/review N`)
 
-Read-only. The traceability table keyed on SPEC rule IDs, plus determinism, test-integrity and robustness checks. Mandatory for any milestone touching integrators or thermostats (M2, M4). Optional but encouraged otherwise.
+Read-only. The traceability table keyed on SPEC rule IDs, plus determinism, test-integrity and robustness checks. Mandatory for any milestone touching integrators or thermostats (M2, M4, M7). Optional but encouraged otherwise.
 
 After review: run simplify on the diff, then `./scripts/check.sh` again. The locked tests must still pass unmodified.
 
