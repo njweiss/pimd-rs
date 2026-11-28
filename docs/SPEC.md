@@ -78,7 +78,7 @@ Non-goals: training MLIPs, a general-purpose MD package, electrostatics (Ewald/P
 
 All return totals over atoms and Cartesian components, in Eh. The energy estimators (E-1 … E-5, H_P) return plain `f64` and panic if their input shapes disagree (a programming error). Estimators with real input validation (E-7 RDF, E-8 pressure) return `Result<_, EstimatorError>`.
 
-- **E-1** Primitive kinetic: K_prim = 3NP/(2β) − E_spring/P, with E_spring from E-5. (The 1/P is required because ω_P = P/β and the ring is sampled at β/P; it is the β-derivative of ln Z_P.)
+- **E-1** Primitive kinetic: K_prim = 3NP/(2β) − E_spring/P, with E_spring from E-5. (The 1/P is required because ω_P = P/β and the ring is sampled at β/P; it is the β-derivative of ln Z_P.) Under BAOAB with the exact free ring-polymer propagator (I-1, I-2), ⟨E_prim⟩ carries a Δt bias that grows with P (requiring smaller Δt at large P), whereas ⟨E_vir⟩ does not grow with P; prefer E_vir at large P (Q43).
 - **E-2** Virial kinetic: K_vir = 3N/(2β) − (1/(2P)) Σ_j Σ_i (q_{j,i} − q̄_i)·F_{j,i}, with q̄ the centroid and F from S-3.
 - **E-3** Potential: V̄ = (1/P) Σ_j V(q_j).
 - **E-4** Total energy estimators: E_prim = K_prim + V̄; E_vir = K_vir + V̄. Both have expectation −∂ ln Z_P/∂β of the finite-P system.
@@ -97,7 +97,7 @@ Ring-polymer dynamics for Kubo-transformed time-correlation functions of the cen
 - **Y-3** Centroid samples: v̄_i = (1/P) Σ_j p_{j,i}/m_i (bohr per ħ/Eh) and q̄_i = (1/P) Σ_j q_{j,i} (bohr, as stored, not wrapped). Within a segment, sample s = 0, 1, …, L − 1 is taken at segment step s·`corr_stride` (s = 0 right after the redraw, before the first dynamics step), so L = `segment_steps`/`corr_stride` + 1.
 - **Y-4** Correlation estimator. For one segment with samples x(0) … x(L − 1) of N atoms and lag τ = 0 … `n_lags` − 1 (n_lags ≤ L): C_seg(τ) = (1/(N·(L − τ))) Σ_{s=0}^{L−1−τ} Σ_i x_i(s)·x_i(s + τ), the dot product over x, y, z, summed s outermost, then i, then d. The estimate is the mean of C_seg over segments (equal weights, summed in segment order); its σ is the sample standard deviation of C_seg (n − 1 denominator) over √n_segments. C_vv uses v̄, C_xx uses q̄. Lag τ is the time τ·`corr_stride`·dt. At τ = 0: C_vv(0) = 3/(β m) for equal masses; C_xx(0) = ⟨|q̄|²⟩ of the finite-P ensemble.
 - **Y-5** Green–Kubo: D(τ_n) = (1/3) ∫_0^{τ_n} C_vv dt by the trapezoid rule on the lag grid, D(0) = 0, in bohr²/(ħ/Eh). Meaningful for a single species only.
-- **Y-6** Dynamical masses (PA-CMD). With an adiabatic frequency Ω > 0 (Eh/ħ), mode k of atom i has dynamical mass m_i·s_k with s_0 = 1 and s_k = (ω_k/Ω)² for ω_k > 0, and dynamical frequency Ω_k = ω_k/√s_k (Ω for k ≥ 1, 0 for k = 0). These replace m_i and ω_k in I-2 (free propagation), in the T-1 noise variance ((1 − c_k²)·m_i·s_k·P/β) and in the friction of T-2/T-4 (γ_k = 2Ω_k, γ_k = 2λΩ_k). The spring constants m_i·s_k·Ω_k² = m_i·ω_k², and hence the configurational distribution, are unchanged; normal-mode momenta have variance m_i·s_k·P/β. Dynamical Hamiltonian H̃_P = Σ_k Σ_i |p̃_{k,i}|²/(2 m_i s_k) + springs + Σ_j V(q_j). Without Ω (s ≡ 1) nothing changes; at P = 1, s = [1] and Ω has no effect. Ω is a required input (no built-in formula); P^{P/(P−1)}/β is a suggested starting value.
+- **Y-6** Dynamical masses (PA-CMD). With an adiabatic frequency Ω > 0 (Eh/ħ), mode k of atom i has dynamical mass m_i·s_k with s_0 = 1 and s_k = (ω_k/Ω)² for ω_k > 0, and dynamical frequency Ω_k = ω_k/√s_k (Ω for k ≥ 1, 0 for k = 0). These replace m_i and ω_k in I-2 (free propagation), in the T-1 noise variance ((1 − c_k²)·m_i·s_k·P/β) and in the friction of T-2/T-4 (γ_k = 2Ω_k, γ_k = 2λΩ_k). The spring constants m_i·s_k·Ω_k² = m_i·ω_k², and hence the configurational distribution, are unchanged; normal-mode momenta have variance m_i·s_k·P/β. Dynamical Hamiltonian H̃_P = Σ_k Σ_i |p̃_{k,i}|²/(2 m_i s_k) + springs + Σ_j V(q_j). Kinetic temperature estimator under PA-CMD uses the dynamical masses in normal-mode space: k_B T_est = (1/(3 N P²)) Σ_k Σ_i |p̃_{k,i}|²/(m_i s_k). Without Ω (s ≡ 1) nothing changes; at P = 1, s = [1] and Ω has no effect. Ω is a required input (no built-in formula); P^{P/(P−1)}/β is a suggested starting value.
 - **Y-7** PA-CMD cycle: Y-1 with Y-6 masses for the whole run (equilibration included); sampling thermostat PILE-L (T-1/T-2 with Y-6), segment thermostat `Trpmd { lambda }` (T-4 with Y-6: centroid NVE, internal modes γ = 2λΩ). Y-3 … Y-5 unchanged (the centroid mass is physical).
 
 ## 9. Potentials
@@ -126,7 +126,7 @@ Ring-polymer dynamics for Kubo-transformed time-correlation functions of the cen
   - Precision: `--dtype float64` (default) or `float32`; with float32 the model is cast before any conversion and positions enter in float32, outputs leave as float64 (D-1).
   - Backend: `--backend e3nn` (default) or `cueq` (`mace.cli.convert_e3nn_cueq`, CUDA only).
   - Virial: zeros (K-6; the engine reads it only for P = 1, and no estimator uses it).
-  - Stateless between calls; torch runs one intra-op thread.
+  - Stateless between calls; torch runs one intra-op thread; imports its i-PI protocol loop from `crates/pimd-socket/scripts/ipi_protocol.py` (no runtime dependency on `tests/`).
 
 ## 10. Neighbor lists
 

@@ -15,23 +15,6 @@ Owner decision:
 Number new entries from Q44. Once an entry is resolved and its decision is written into SPEC, WORKFLOW or a
 brief, it moves to the index below; the full text stays in git history.
 
-## Q43 (open) — Primitive energy estimator carries a Δt bias that grows with P
-Milestone: M11 tier 2 study (no engine change)   Raised by: orchestrator (study finding)
-Spec text: I-1/I-2 (BAOAB with exact free ring-polymer propagation), E-1/E-2 (primitive and
-virial estimators, equal in expectation in the finite-P ensemble).
-Test or code: docs/experiments/m11-tier2-water.md, pilot steps 3–4 log and the Δt diagnostic
-(gas-phase H₂O, MACE-OFF23 small, 300 K, N = 64).
-What seems wrong / ambiguous: in plain PIMD, E_prim − E_vir per molecule is −1.2e-4 Eh at P = 64
-and −4.5e-4 ± 0.6e-4 at P = 128 (Δt 0.25 fs). At P = 128 it falls to −2.1 ± 0.6 (0.125 fs) and
-+0.1 ± 0.6 (0.0625 fs). The virial estimator stays within 2σ of the converged value at all three
-Δt. This matches the known lack of dimension-free stability of the exact free step (Korol,
-Bou-Rabee, Miller, J. Chem. Phys. 151, 124103, 2019), whose remedy is the Cayley-modified free
-step (BCOCB).
-Proposed resolution: none needed for correctness. A spec note that the primitive estimator needs
-Δt ∝ 1/√P (or the virial) at large P; optionally a future milestone adding the Cayley step as an
-option, tested against this data.
-Owner decision:
-
 ## Resolved (index)
 
 Code and tests cite these numbers. Each decision now lives where the last column says.
@@ -80,3 +63,4 @@ Code and tests cite these numbers. Each decision now lives where the last column
 | Q40 | Details pinned by the M9b tests (extxyz layout, wrap shift, molecules made whole once in the first kept frame by a BFS of minimum-image offsets, `--every` over the joined sequence, P/N fixed by the first frame, error naming, test 6 and 4 details, binary-only stub) | MILESTONE_9 M9b "Clarifications" |
 | Q41 | Test 6 uses `tiny_mace_cueq.model` (`use_reduced_cg = False`); the cueq converter trusts that flag; README notes the failure mode | MILESTONE_10 "Clarifications" |
 | Q42 | Details pinned by the M10a tests (hand-written i-PI server for test 4, unknown-element routes, strict r_max < L_min/2, relative `positions_xyz` resolved against the working directory, equivalent cutoff mutants, test data sources) | MILESTONE_10 "Clarifications"; SPEC K-7 |
+| Q43 | Primitive-estimator Δt bias at large P documented in SPEC E-1 (prefer E_vir at large P); BCOCB deferred | SPEC E-1; MILESTONE_12 decision 1 |
