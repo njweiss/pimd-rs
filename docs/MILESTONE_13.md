@@ -181,7 +181,7 @@ pixi run -e ref python crates/pimd-socket/scripts/ase_client.py \
 ## Acceptance
 
 - [x] Owner confirms decisions 1–5 and approves this brief + SPEC K-8 / K-7 / K-9 additions (2026-11-28)
-- [ ] M13a: Phase A (`tests(m13a):`), Phase B (`./scripts/check.sh` green, test lock intact), Phase C review with no blocking findings
+- [x] M13a: Phase A (`tests(m13a):`), Phase B (`./scripts/check.sh` green, test lock intact), Phase C review with no blocking findings (2026-11-28)
 - [ ] M13b: Phase A (`tests(m13b):`), Phase B (`./scripts/check.sh`, `CHECK_TORCH=1`, `CHECK_CUEQ=1`, `CHECK_LONG=1` green), Phase C review with no blocking findings
 - [ ] M13b throughput/RAM measurement appended to `docs/experiments/m10-profiling-spike.md`
 - [ ] `README.md`, `CLAUDE.md`, `docs/SPEC.md` roadmap updated; `QUESTIONS.md` has no open entries

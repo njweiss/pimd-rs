@@ -396,6 +396,9 @@ fn potential(config: &Config) -> Result<Box<dyn Potential>, CliError> {
             timeout_s,
             beads_per_batch,
         } => {
+            if *beads_per_batch == Some(0) {
+                return Err(invalid("potential.beads_per_batch", 0.0));
+            }
             let timeout = Duration::try_from_secs_f64(*timeout_s)
                 .map_err(|_| invalid("potential.timeout_s", *timeout_s))?;
             Box::new(

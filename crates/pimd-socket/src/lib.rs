@@ -388,8 +388,18 @@ fn read_i32(s: &mut Stream) -> std::io::Result<i32> {
     Ok(i32::from_le_bytes(b))
 }
 
-fn read_f64s(s: &mut Stream, n: usize) -> std::io::Result<Vec<f64>> {
-    Ok(read_bytes(s, 8 * n)?
+fn wire_i32(what: &str, v: usize) -> Result<i32, Fault> {
+    i32::try_from(v).map_err(|_| Fault::Protocol(format!("{what} {v} exceeds wire i32")))
+}
+
+fn wire_mul(what: &str, a: usize, b: usize) -> Result<usize, Fault> {
+    a.checked_mul(b)
+        .ok_or_else(|| Fault::Protocol(format!("{what} size overflow")))
+}
+
+fn read_f64s(s: &mut Stream, n: usize) -> Result<Vec<f64>, Fault> {
+    let nbytes = wire_mul("f64 payload", 8, n)?;
+    Ok(read_bytes(s, nbytes)?
         .chunks_exact(8)
         .map(|c| {
             let mut a = [0u8; 8];
@@ -426,8 +436,9 @@ fn handshake(s: &mut Stream, j: usize) -> Result<(), Fault> {
         if h == header("READY") {
             return Ok(());
         } else if h == header("NEEDINIT") && !sent_init {
+            let j_wire = wire_i32("bead index", j)?;
             let mut w = header("INIT").to_vec();
-            w.extend_from_slice(&(j as i32).to_le_bytes());
+            w.extend_from_slice(&j_wire.to_le_bytes());
             w.extend_from_slice(&0i32.to_le_bytes());
             s.write_all(&w)?;
             sent_init = true;
@@ -479,13 +490,18 @@ fn virial_array(v: &[f64]) -> [f64; 9] {
 /// One bead on one client (K-2, K-4): handshake, then `POSDATA` + `GETFORCE`, then the
 /// `FORCEREADY` reply.
 fn exchange(s: &mut Stream, job: &Job, j: usize) -> Result<BeadResult, Fault> {
-    handshake(s, j)?;
     let n = job.n_atoms;
-    let n3 = 3 * n;
-    let mut w = Vec::with_capacity(12 + job.cell_bytes.len() + 4 + 8 * n3 + 12);
+    let n_wire = wire_i32("atom count", n)?;
+    let n3 = wire_mul("atom coordinates", 3, n)?;
+    let pos_bytes = wire_mul("POSDATA payload", 8, n3)?;
+    let cap = pos_bytes
+        .checked_add(12 + job.cell_bytes.len() + 4 + 12)
+        .ok_or_else(|| Fault::Protocol("POSDATA size overflow".to_string()))?;
+    handshake(s, j)?;
+    let mut w = Vec::with_capacity(cap);
     w.extend_from_slice(&header("POSDATA"));
     w.extend_from_slice(&job.cell_bytes);
-    w.extend_from_slice(&(n as i32).to_le_bytes());
+    w.extend_from_slice(&n_wire.to_le_bytes());
     for x in &job.positions[j * n3..(j + 1) * n3] {
         w.extend_from_slice(&x.to_le_bytes());
     }
@@ -523,14 +539,22 @@ fn batch_round_trip(
     first: usize,
     b: usize,
 ) -> Result<BatchReply, Fault> {
-    handshake(s, first)?;
     let n = job.n_atoms;
-    let n3 = 3 * n;
-    let mut w = Vec::with_capacity(12 + job.cell_bytes.len() + 8 + 8 * b * n3 + 12);
+    let b_wire = wire_i32("bead count", b)?;
+    let n_wire = wire_i32("atom count", n)?;
+    let n3 = wire_mul("atom coordinates", 3, n)?;
+    let bn3 = wire_mul("batch coordinates", b, n3)?;
+    let b9 = wire_mul("batch virials", b, 9)?;
+    let pos_bytes = wire_mul("BATCHPOS payload", 8, bn3)?;
+    let cap = pos_bytes
+        .checked_add(12 + job.cell_bytes.len() + 8 + 12)
+        .ok_or_else(|| Fault::Protocol("BATCHPOS size overflow".to_string()))?;
+    handshake(s, first)?;
+    let mut w = Vec::with_capacity(cap);
     w.extend_from_slice(&header("BATCHPOS"));
     w.extend_from_slice(&job.cell_bytes);
-    w.extend_from_slice(&(b as i32).to_le_bytes());
-    w.extend_from_slice(&(n as i32).to_le_bytes());
+    w.extend_from_slice(&b_wire.to_le_bytes());
+    w.extend_from_slice(&n_wire.to_le_bytes());
     for x in &job.positions[first * n3..(first + b) * n3] {
         w.extend_from_slice(&x.to_le_bytes());
     }
@@ -556,8 +580,8 @@ fn batch_round_trip(
         )));
     }
     let energies = read_f64s(s, b)?;
-    let forces = read_f64s(s, b * n3)?;
-    let virials = read_f64s(s, b * 9)?;
+    let forces = read_f64s(s, bn3)?;
+    let virials = read_f64s(s, b9)?;
     discard_extra(s)?;
     Ok((energies, forces, virials))
 }
