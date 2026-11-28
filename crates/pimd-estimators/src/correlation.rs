@@ -47,7 +47,10 @@ pub fn green_kubo(c_vv: &[f64], dt_lag: f64) -> Vec<f64> {
 }
 
 /// Segment-averaged autocorrelation of a per-atom 3-vector (Y-4).
-#[derive(Debug, Clone, PartialEq)]
+///
+/// Equality compares the accumulator state only, not `last_segment`, which checkpoints do not
+/// store (MILESTONE_12 decision 5).
+#[derive(Debug, Clone)]
 pub struct CentroidCorrelation {
     n_lags: usize,
     n_atoms: usize,
@@ -55,6 +58,18 @@ pub struct CentroidCorrelation {
     sum: Vec<f64>,
     sum_sq: Vec<f64>,
     n_segments: usize,
+    last: Option<Vec<f64>>,
+}
+
+impl PartialEq for CentroidCorrelation {
+    fn eq(&self, other: &Self) -> bool {
+        self.n_lags == other.n_lags
+            && self.n_atoms == other.n_atoms
+            && self.samples == other.samples
+            && self.sum == other.sum
+            && self.sum_sq == other.sum_sq
+            && self.n_segments == other.n_segments
+    }
 }
 
 impl CentroidCorrelation {
@@ -81,6 +96,7 @@ impl CentroidCorrelation {
             sum: vec![0.0; n_lags],
             sum_sq: vec![0.0; n_lags],
             n_segments: 0,
+            last: None,
         })
     }
 
@@ -113,6 +129,7 @@ impl CentroidCorrelation {
             });
         }
         let x = &self.samples;
+        let mut seg = Vec::with_capacity(self.n_lags);
         for tau in 0..self.n_lags {
             // Y-4: s outermost, then atom i, then dimension d.
             let mut acc = 0.0;
@@ -127,7 +144,9 @@ impl CentroidCorrelation {
             let c = acc / (n * (l - tau)) as f64;
             self.sum[tau] += c;
             self.sum_sq[tau] += c * c;
+            seg.push(c);
         }
+        self.last = Some(seg);
         self.n_segments += 1;
         self.samples.clear();
         Ok(())
@@ -136,7 +155,7 @@ impl CentroidCorrelation {
     /// C_seg of the most recently closed segment, length `n_lags`; `None` before the first
     /// `end_segment` call or after `from_bytes` (not serialised in checkpoints).
     pub fn last_segment(&self) -> Option<&[f64]> {
-        unimplemented!("MILESTONE_12: CentroidCorrelation::last_segment")
+        self.last.as_deref()
     }
 
     /// Number of closed segments.
@@ -231,6 +250,7 @@ impl CentroidCorrelation {
             sum,
             sum_sq,
             n_segments,
+            last: None,
         })
     }
 }

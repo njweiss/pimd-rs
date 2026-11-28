@@ -635,6 +635,8 @@ struct RawOutput {
     rdf_rmax_angstrom: Option<f64>,
     checkpoint_every: usize,
     trajectory_every: Option<usize>,
+    #[serde(default)]
+    segment_correlations: bool,
 }
 
 /// Appends `v` as 8 little-endian bytes (config hash and checkpoint encoding).
@@ -904,8 +906,13 @@ impl RawConfig {
                 .trajectory_every
                 .map(|t| at_least_one("output.trajectory_every", t))
                 .transpose()?,
-            segment_correlations: false,
+            segment_correlations: out.segment_correlations,
         };
+        if output.segment_correlations && dy.is_none() {
+            return Err(CliError::Parse(
+                "output: segment_correlations = true requires [dynamics]".to_string(),
+            ));
+        }
 
         let dynamics = dy
             .map(|d| d.validate(n_atoms, sampling.n_steps, output.checkpoint_every))

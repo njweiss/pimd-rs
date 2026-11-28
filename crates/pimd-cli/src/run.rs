@@ -5,6 +5,7 @@
 use std::fs;
 use std::io::{BufWriter, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use pimd_core::units::{
@@ -29,7 +30,8 @@ use crate::error::CliError;
 /// Results of a run (or of the run continued by `run_from_checkpoint`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunSummary {
-    /// Production steps completed (the config's `n_steps`).
+    /// Production steps completed (the config's `n_steps`, or the step a cooperative stop
+    /// reached).
     pub n_steps: usize,
     /// ⟨E_prim⟩ (E-4) per atom, Eh/atom, over every recorded production step.
     pub mean_e_prim: f64,
@@ -65,7 +67,9 @@ pub struct Correlations {
 ///
 /// With `[dynamics]`, production is the segment cycle of Y-1 (decorrelation steps with PILE-L,
 /// the Y-2 redraw, a segment with `Off` or `Trpmd`), and the run also writes `segments.csv` (one
-/// row per segment) and `correlations.csv` (at the end), MILESTONE_7 "Outputs". With
+/// row per segment) and `correlations.csv` (at the end), MILESTONE_7 "Outputs"; with
+/// `[output] segment_correlations`, also each segment's C_seg in `segment_c_vv.csv` and, without
+/// a cell, `segment_c_xx.csv` (MILESTONE_12). With
 /// `method = "pa-cmd"` the Y-6 masses apply to the whole run (Y-7) and the initial momenta are
 /// the amended Y-2 draw (M7b "Clarifications", Q32).
 ///
@@ -73,6 +77,39 @@ pub struct Correlations {
 ///
 /// Errors: `CliError::Io` for file-system errors; errors of the core crates.
 pub fn run(config: &Config, out_dir: &Path) -> Result<RunSummary, CliError> {
+    run_until(config, out_dir, &AtomicBool::new(false))
+}
+
+/// Continues the run saved in `checkpoint` until production step `config.sampling.n_steps`,
+/// writing the outputs of the continued part into `out_dir`. The result is bitwise identical to
+/// an uninterrupted `run` (D-3).
+///
+/// Restarting into the directory that holds the earlier run's outputs overwrites its
+/// `observables.csv` and `run.log` (they then cover only the continued part); this is not
+/// prevented here (the `pimd-rs` binary refuses it without `--overwrite`).
+///
+/// Errors: `CliError::Checkpoint` for a corrupt file, a config whose hash or RDF settings
+/// (n_bins, r_max) differ from the checkpoint's, or a checkpoint beyond `n_steps`; otherwise as
+/// `run`.
+pub fn run_from_checkpoint(
+    config: &Config,
+    checkpoint: &Path,
+    out_dir: &Path,
+) -> Result<RunSummary, CliError> {
+    run_from_checkpoint_until(config, checkpoint, out_dir, &AtomicBool::new(false))
+}
+
+/// As `run`, stopping cooperatively once `stop` is set (MILESTONE_12): set during equilibration,
+/// the run stops before the next step without writing `checkpoint.bin` and returns
+/// `CliError::Io` of kind `Interrupted`; set during production, it stops at the next step end
+/// (plain PIMD) or cycle end (`[dynamics]`), flushes its outputs, writes `checkpoint.bin` (and
+/// `correlations.csv`, `rdf.csv` when configured) and returns the summary with `n_steps` = the
+/// production step reached.
+pub fn run_until(
+    config: &Config,
+    out_dir: &Path,
+    stop: &AtomicBool,
+) -> Result<RunSummary, CliError> {
     let s = &config.sampling;
     let mut rng = Rng::from_seed(s.seed);
     let state = initial_state(config, &mut rng)?;
@@ -113,28 +150,26 @@ pub fn run(config: &Config, out_dir: &Path) -> Result<RunSummary, CliError> {
         "initial lattice"
     };
     write_log(config, out_dir, start)?;
-    // Equilibration records nothing.
+    // Equilibration records nothing, and an unequilibrated state is never checkpointed.
     for _ in 0..s.n_equil {
+        if stop.load(Ordering::Relaxed) {
+            return Err(CliError::Io(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "interrupted during equilibration",
+            )));
+        }
         d.sim.step(&mut d.rng)?;
     }
-    d.production(config, out_dir)
+    d.production(config, out_dir, stop)
 }
 
-/// Continues the run saved in `checkpoint` until production step `config.sampling.n_steps`,
-/// writing the outputs of the continued part into `out_dir`. The result is bitwise identical to
-/// an uninterrupted `run` (D-3).
-///
-/// Restarting into the directory that holds the earlier run's outputs overwrites its
-/// `observables.csv` and `run.log` (they then cover only the continued part); this is not
-/// prevented (N1).
-///
-/// Errors: `CliError::Checkpoint` for a corrupt file, a config whose hash or RDF settings
-/// (n_bins, r_max) differ from the checkpoint's, or a checkpoint beyond `n_steps`; otherwise as
-/// `run`.
-pub fn run_from_checkpoint(
+/// As `run_from_checkpoint`, stopping cooperatively once `stop` is set, as `run_until` does in
+/// production (MILESTONE_12).
+pub fn run_from_checkpoint_until(
     config: &Config,
     checkpoint: &Path,
     out_dir: &Path,
+    stop: &AtomicBool,
 ) -> Result<RunSummary, CliError> {
     let bytes = fs::read(checkpoint)?;
     let d = Driver::decode(config, &bytes)?;
@@ -150,34 +185,7 @@ pub fn run_from_checkpoint(
         out_dir,
         &format!("checkpoint at production step {}", d.step),
     )?;
-    d.production(config, out_dir)
-}
-
-/// As `run`, stopping cooperatively once `stop` is set (MILESTONE_12): set during equilibration,
-/// the run stops before the next step without writing `checkpoint.bin` and returns
-/// `CliError::Io` of kind `Interrupted`; set during production, it stops at the next step end
-/// (plain PIMD) or cycle end (`[dynamics]`), flushes its outputs, writes `checkpoint.bin` (and
-/// `correlations.csv`, `rdf.csv` when configured) and returns the summary with `n_steps` = the
-/// production step reached.
-pub fn run_until(
-    config: &Config,
-    out_dir: &Path,
-    stop: &std::sync::atomic::AtomicBool,
-) -> Result<RunSummary, CliError> {
-    let _ = (config, out_dir, stop);
-    unimplemented!("MILESTONE_12: run_until")
-}
-
-/// As `run_from_checkpoint`, stopping cooperatively once `stop` is set, as `run_until` does in
-/// production (MILESTONE_12).
-pub fn run_from_checkpoint_until(
-    config: &Config,
-    checkpoint: &Path,
-    out_dir: &Path,
-    stop: &std::sync::atomic::AtomicBool,
-) -> Result<RunSummary, CliError> {
-    let _ = (config, checkpoint, out_dir, stop);
-    unimplemented!("MILESTONE_12: run_from_checkpoint_until")
+    d.production(config, out_dir, stop)
 }
 
 /// Everything a run carries from step to step; exactly what `checkpoint.bin` stores.
@@ -214,6 +222,46 @@ impl DynState {
             c_xx: CentroidCorrelation::new(dy.n_lags, n_atoms)?,
             h_start: f64::NAN,
         })
+    }
+}
+
+/// The per-segment files of a `[dynamics]` run: `segments.csv` always; `segment_c_vv.csv` and,
+/// without a cell, `segment_c_xx.csv` with `[output] segment_correlations` (MILESTONE_12).
+struct SegmentFiles {
+    segments: BufWriter<fs::File>,
+    c_vv: Option<BufWriter<fs::File>>,
+    c_xx: Option<BufWriter<fs::File>>,
+}
+
+impl SegmentFiles {
+    fn create(
+        config: &Config,
+        dy: &DynamicsConfig,
+        out_dir: &Path,
+    ) -> Result<SegmentFiles, CliError> {
+        let open = |name: &str, header: &str| -> Result<BufWriter<fs::File>, CliError> {
+            let mut f = BufWriter::new(fs::File::create(out_dir.join(name))?);
+            writeln!(f, "{header}")?;
+            Ok(f)
+        };
+        let on = config.output.segment_correlations;
+        let lags: String = (0..dy.n_lags).map(|k| format!(",lag_{k}")).collect();
+        let header = format!("segment,step{lags}");
+        Ok(SegmentFiles {
+            segments: open("segments.csv", SEG_HEADER)?,
+            c_vv: on.then(|| open("segment_c_vv.csv", &header)).transpose()?,
+            c_xx: (on && config.system.cell.is_none())
+                .then(|| open("segment_c_xx.csv", &header))
+                .transpose()?,
+        })
+    }
+
+    fn flush(&mut self) -> Result<(), CliError> {
+        self.segments.flush()?;
+        for f in [&mut self.c_vv, &mut self.c_xx].into_iter().flatten() {
+            f.flush()?;
+        }
+        Ok(())
     }
 }
 
@@ -410,16 +458,20 @@ impl Driver {
     /// the step; a `trajectory.xyz` frame at every step s with s % trajectory_every == 0;
     /// checkpoints every `checkpoint_every` steps and at the end. With `[dynamics]`, each step
     /// is placed in the Y-1 cycle by `self.step` (`dynamics_before`, `dynamics_after`).
-    fn production(mut self, config: &Config, out_dir: &Path) -> Result<RunSummary, CliError> {
+    ///
+    /// Once `stop` is set, the loop ends at the next step end (plain PIMD) or cycle end
+    /// (`[dynamics]`) and the run finishes there as at `n_steps`.
+    fn production(
+        mut self,
+        config: &Config,
+        out_dir: &Path,
+        stop: &AtomicBool,
+    ) -> Result<RunSummary, CliError> {
         let s = &config.sampling;
         let mut obs = BufWriter::new(fs::File::create(out_dir.join("observables.csv"))?);
         writeln!(obs, "{OBS_HEADER}")?;
         let mut segs = match &config.dynamics {
-            Some(_) => {
-                let mut f = BufWriter::new(fs::File::create(out_dir.join("segments.csv"))?);
-                writeln!(f, "{SEG_HEADER}")?;
-                Some(f)
-            }
+            Some(dy) => Some(SegmentFiles::create(config, dy, out_dir)?),
             None => None,
         };
         // (trajectory_every, writer)
@@ -431,6 +483,13 @@ impl Driver {
             None => None,
         };
         while self.step < s.n_steps {
+            let boundary = config.dynamics.as_ref().is_none_or(|dy| {
+                self.step
+                    .is_multiple_of(dy.decorrelation_steps + dy.segment_steps)
+            });
+            if boundary && stop.load(Ordering::Relaxed) {
+                break;
+            }
             if let Some(dy) = &config.dynamics {
                 self.dynamics_before(config, dy)?;
             }
@@ -466,6 +525,7 @@ impl Driver {
             f.flush()?;
         }
         self.write_checkpoint(config, out_dir)?;
+        let n_steps = self.step;
         let correlations = match (&config.dynamics, &self.dynamics) {
             (Some(dy), Some(ds)) => {
                 let c = correlations(config, dy, ds);
@@ -485,7 +545,7 @@ impl Driver {
         }
         let n = self.n_recorded as f64;
         Ok(RunSummary {
-            n_steps: s.n_steps,
+            n_steps,
             mean_e_prim: self.sum_e_prim / n,
             mean_e_vir: self.sum_e_vir / n,
             rdf,
@@ -520,7 +580,7 @@ impl Driver {
         &mut self,
         config: &Config,
         dy: &DynamicsConfig,
-        segs: &mut impl Write,
+        segs: &mut SegmentFiles,
     ) -> Result<(), CliError> {
         let cycle = dy.decorrelation_steps + dy.segment_steps;
         // Steps of the current cycle completed, 1 … cycle.
@@ -536,14 +596,21 @@ impl Driver {
             if let Some(ds) = self.dynamics.as_mut() {
                 ds.c_vv.end_segment()?;
                 ds.c_xx.end_segment()?;
+                let segment = self.step / cycle - 1;
                 writeln!(
-                    segs,
+                    segs.segments,
                     "{},{},{},{}",
-                    self.step / cycle - 1,
-                    self.step,
-                    ds.h_start,
-                    h_end
+                    segment, self.step, ds.h_start, h_end
                 )?;
+                for (f, c) in [(&mut segs.c_vv, &ds.c_vv), (&mut segs.c_xx, &ds.c_xx)] {
+                    if let (Some(f), Some(row)) = (f.as_mut(), c.last_segment()) {
+                        write!(f, "{segment},{}", self.step)?;
+                        for x in row {
+                            write!(f, ",{x}")?;
+                        }
+                        writeln!(f)?;
+                    }
+                }
             }
         }
         Ok(())
@@ -601,12 +668,24 @@ impl Driver {
         let e_prim = total_primitive(&st.q, &st.masses, beta, e) / nf;
         let e_vir = total_virial(&st.q, self.sim.forces(), beta, e) / nf;
         let v = potential_mean(e) / nf;
-        // k_B T_est = Σ_{j,i} |p_{j,i}|²/m_i / (3 N P²).
+        let ig = self.sim.integrator();
         let mut p2m = 0.0;
-        for j in 0..p {
-            for (i, &m) in st.masses.iter().enumerate() {
-                let x = st.p.get(j, i);
-                p2m += (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]) / m;
+        if ig.adiabatic_frequency().is_some() {
+            // Y-6: k_B T_est = Σ_{k,i} |p̃_{k,i}|²/(m_i s_k) / (3 N P²), mode k outer, atom i inner.
+            let pt = ig.modes().to_normal(&st.p);
+            for (k, &s_k) in ig.mass_factors().iter().enumerate() {
+                for (i, &m) in st.masses.iter().enumerate() {
+                    let x = pt.get(k, i);
+                    p2m += (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]) / (m * s_k);
+                }
+            }
+        } else {
+            // k_B T_est = Σ_{j,i} |p_{j,i}|²/m_i / (3 N P²).
+            for j in 0..p {
+                for (i, &m) in st.masses.iter().enumerate() {
+                    let x = st.p.get(j, i);
+                    p2m += (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]) / m;
+                }
             }
         }
         let t_est = p2m / (3.0 * nf * (p * p) as f64) / K_B_HARTREE_PER_KELVIN;
