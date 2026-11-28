@@ -172,8 +172,16 @@ Deterministic (default `./scripts/check.sh`):
 
 - [x] Owner confirms decisions 1–6 and approves this brief + SPEC edits (2026-11-28)
 - [x] Q43 moved to resolved index in `docs/QUESTIONS.md`; SPEC E-1, Y-6, K-7 updated (2026-11-28)
-- [ ] Phase A (`tests(m12):`) committed on `milestone-12`, mutation-validated
-- [ ] Phase B (`./scripts/check.sh` + `CHECK_TORCH=1` green, test lock intact)
-- [ ] Phase C review with no blocking findings; `QUESTIONS.md` has no open entries
-- [ ] `validation/RESULTS.md` updated through M10a; `CLAUDE.md` and `README.md` status tables updated
-- [ ] Full validation gate green; **Release Gate R1:** owner approves GitHub tag `v0.1.0`
+- [x] Phase A (`tests(m12):` `d2aa701`, Q44/Q45 `6974d7b`) committed on `milestone-12`, 38 mutants caught
+- [x] Phase B (`./scripts/check.sh` green on macOS, 812 test passes at 1 and 4 threads, test lock intact)
+- [x] Phase C review (Gemini 4 Neon) with no blocking findings; should-fix + nit fixed; `QUESTIONS.md` has no open entries
+- [x] `validation/RESULTS.md` updated through M10a; `CLAUDE.md` and `README.md` status tables updated
+- [ ] Full Linux/GPU validation gate (`CHECK_LONG=1`, `CHECK_TORCH=1`, `CHECK_CUEQ=1`) green
+- [ ] **Release Gate R1:** owner approves merge to `main` and GitHub tag `v0.1.0`
+
+## After review (2026-11-28)
+
+Phase C review (Gemini 4 Neon, read-only against `446dcb7`, test lock `6974d7b`) found no blocking issues and two non-blocking signal-handling issues, both fixed before merge:
+
+1. **Cross-thread ordering (`crates/pimd-cli/src/main.rs`, `run.rs`).** Changed `on_signal` to preserve the first signal via `SIGNAL.compare_exchange(0, sig, Relaxed, Relaxed)` before `STOP.store(true, Release)`, paired with `stop.load(Acquire)` in `run.rs` and `STOP.load(Acquire)` before reading `SIGNAL` in `main.rs`, preventing a cross-thread `Relaxed` race on weakly-ordered CPUs.
+2. **Any second signal terminates (`crates/pimd-cli/src/main.rs`).** Restored `SIG_DFL` for both `SIGINT` and `SIGTERM` in `on_signal` (not only `sig`), so `SIGTERM` followed by `SIGINT` (or vice versa) kills immediately.

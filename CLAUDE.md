@@ -63,7 +63,8 @@ pixi run test-validation        # same as CHECK_LONG=1 ./scripts/check.sh
 | M8 Solvated ligand (NMA in water, periodic MACE) | spike done; M8a merged (2026-11-07); M8b study merged (2026-11-12) |
 | M9 Misc (v2 MACE export with f64 reference energies, `pimd-traj` export) | merged (2026-11-13) |
 | M10a Supported MACE socket client (e3nn or cuEquivariance, K-7) | merged (2026-11-13); M10 profiling spike done |
-| M11 Study: dynamics failure modes (no engine change) | tier 1 Morse OH accepted (2026-11-15); tier 2 gas-phase H₂O, MACE-OFF23 small, accepted (2026-11-28); Q43 open |
+| M11 Study: dynamics failure modes (no engine change) | tier 1 Morse OH accepted (2026-11-15); tier 2 gas-phase H₂O, MACE-OFF23 small, accepted (2026-11-28) |
+| M12 Pre-release polish, PA-CMD `t_est_k` fix, resilience, R1 prep | implemented & reviewed on `milestone-12` (2026-11-28); awaiting Linux `CHECK_TORCH`/`CHECK_LONG` gate and R1 tag |
 
 Update this table when a milestone merges.
 

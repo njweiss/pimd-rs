@@ -1,10 +1,8 @@
 # Validation results
 
-Agreement of pimd-rs with every reference used in milestones M1–M8a, and the performance table.
+Agreement of pimd-rs with every reference used in milestones M1–M10a, and the performance table.
 M1–M4 numbers are from branch `milestone-4`; the M5 and later sections name their branch and
-commit (pimd-rs 0.1.0, rustc 1.96.0). The M10a MACE socket client measurement is in
-[`docs/experiments/m10-profiling-spike.md`](../docs/experiments/m10-profiling-spike.md). Every
-number below has one of these sources:
+commit (pimd-rs 0.1.0, rustc 1.96.0). Every number below has one of these sources:
 
 - **[run]**: printed by the long validation suite, run for this file with
   `RAYON_NUM_THREADS=4 cargo test --workspace --release --all-features -- --nocapture`
@@ -429,6 +427,38 @@ block error over 0.5, 1 and 2 ps blocks; at P = 1 it still grows with block leng
 
 Run times: pimd-rs 2 881 s (P = 1) and 6 372 s (P = 8), run concurrently; the i-PI reference in
 the gate 2 724 s (P = 1) and 13 930 s (P = 8).
+
+## M9a Float64 reference energies (v2 MACE export)
+
+Numbers from `crates/pimd-torch/tests/long_mace_off23_v2.rs` (`CHECK_LONG=1 CHECK_TORCH=1`,
+MACE-OFF23 small, RTX 4060, PyTorch 2.13.0, mace-torch 0.3.17, release) [comment]. Same system
+and reference as M8a (NMA + 216 waters, 660 atoms, L = 18.760 Å, P = 4 displaced beads, against
+mace's ASE float64 reference `mace_off23_nma.json`), exported with interface v2 (interaction energy
+from the model, Σ E0 summed in f64 in the adapter, SPEC P-6):
+
+| Row | max \|ΔE\| (eV) | relative | max \|ΔF\| / max \|F\| | tolerance (E; F) |
+|---|---|---|---|---|
+| float64 CPU, c = 2 | 9.9e-10 | 2.2e-15 | 5.8e-16 | 1e-12·\|E\|; 1e-10 |
+| float32 CUDA, c = 2 | 2.68e-4 | — | 1.75e-5 | 5e-3 eV; 1e-4 |
+
+Interface v2 removes the M8a/M8b float32 E0 summation offset (0.106 eV worst bead with v1 →
+2.68e-4 eV with v2, 400× smaller and 18× inside the M6 5e-3 eV tolerance).
+
+## M10a Supported MACE socket client (e3nn and cuEquivariance)
+
+Supported i-PI client `crates/pimd-torch/scripts/mace_client.py` (SPEC K-7, U-2 unit constants,
+v2 f64 Σ E0 handling). Agreement against the in-process v2 adapter is gated by
+`crates/pimd-cli/tests/mace_client*.rs` (`CHECK_TORCH=1`, `CHECK_CUEQ=1`) and
+`long_mace_client.rs` (`CHECK_LONG=1`).
+
+Production throughput and accuracy measurement (`docs/experiments/m10-profiling-spike.md`,
+"M10a measurement", RTX 4060, cuEquivariance 0.13.0, MACE-OFF23 small, NMA + 216 waters,
+P = 32, K = 4 clients, `--backend cueq --dtype float32 --device cuda`):
+
+| Metric | Supported cueq client (K = 4) | In-process e3nn export (c = 8) |
+|---|---|---|
+| Wall time per step (ms) | 413.3 (4.6× faster) | 1 906.0 |
+| Box energy diff N·\|ΔV̄\|, step 1 (40 steps max) | 5.0e-6 Eh / 1.4e-4 eV (max 1.3e-5 Eh / 3.6e-4 eV) | reference (bound 3.5e-2 eV) |
 
 ## Performance
 
