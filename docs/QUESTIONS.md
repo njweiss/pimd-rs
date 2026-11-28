@@ -12,8 +12,26 @@ Proposed resolution:
 Owner decision:
 ```
 
-Number new entries from Q46. Once an entry is resolved and its decision is written into SPEC, WORKFLOW or a
+Number new entries from Q47. Once an entry is resolved and its decision is written into SPEC, WORKFLOW or a
 brief, it moves to the index below; the full text stays in git history.
+
+## Q46 (open) — Details pinned by the M13a tests
+Milestone: 13a   Raised by: test author
+Spec text: K-8 ("`Backend` naming the lowest failing bead index"; "Handshake … as K-2"; "`BATCHPOS` … followed by `GETBATCH`"); MILESTONE_13 "Clarifications (M13a)" (TOML error naming, chunking edge cases, persistent workers)
+Test or code: `crates/pimd-socket/tests/batch_*.rs`, `persistent_workers.rs`; `crates/pimd-cli/tests/config_m13.rs`, `batch_run.rs`
+What seems wrong / ambiguous: the brief leaves these open; the tests pin them as follows.
+1. Error text: a K-8 `Backend` message contains `bead <j>` for the failing bead and no other `bead <n>` (`batch_common::names_bead`); M5 only required `bead <j>` present and the competing index absent.
+2. Framing: every `BATCHPOS` comes directly after a `STATUS` (answered `READY`) and is directly followed by `GETBATCH`; the batched mock rejects `POSDATA`/`GETFORCE`.
+3. P = 0 contacts no client at all (no `STATUS` either).
+4. `beads_per_batch()` returns the configured `Some(c)` even when c > P; `None` in i-PI mode and for `with_batch_protocol(None)`.
+5. `with_batch_protocol(Some(0))` consumes the server; dropping it still sends `EXIT` to every client and removes the socket file.
+6. `n_clients == 0` is rejected before the bind for TCP too, and takes precedence over a bind error.
+7. `kind = "mace"` with `protocol` or `beads_per_batch` is `Parse` naming that key also in builds without the feature `torch` (the foreign-key check comes before the "needs feature `torch`" error).
+8. `SocketBatch` validates `address`, `n_clients`, `timeout_s` and rejects LJ keys exactly as M5's `Socket` does.
+9. "Persistent workers" is checked through behaviour only (40 calls on the same clients, idle clients get `EXIT`, prompt drop after a failed client, concurrency on repeated calls); no test observes thread creation per call.
+10. The brief's Phase A prompt names branch `milestone-13a`; per the owner's scope note the tests are committed on `milestone-13`.
+Proposed resolution: confirm 1–8 as written (or say which to relax), and accept 9–10.
+Owner decision:
 
 ## Resolved (index)
 

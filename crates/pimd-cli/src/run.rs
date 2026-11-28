@@ -390,6 +390,9 @@ fn potential(config: &Config) -> Result<Box<dyn Potential>, CliError> {
                 timeout,
             )?)
         }
+        PotentialConfig::SocketBatch { .. } => {
+            unimplemented!("M13a: batched socket potential (K-8)")
+        }
         #[cfg(feature = "torch")]
         PotentialConfig::Mace {
             model,

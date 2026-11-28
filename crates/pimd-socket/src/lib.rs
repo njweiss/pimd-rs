@@ -235,6 +235,24 @@ impl SocketPotential {
             }
         }
     }
+
+    /// Switches this server to the batched wire protocol (K-8), sending consecutive chunks of
+    /// `beads_per_batch` beads (default `None` = all P beads in one chunk).
+    ///
+    /// Errors: `PotentialError::InvalidParameter { what: "beads per batch", value: 0.0 }` if
+    /// `beads_per_batch == Some(0)`.
+    pub fn with_batch_protocol(
+        self,
+        beads_per_batch: Option<usize>,
+    ) -> Result<SocketPotential, PotentialError> {
+        let _ = beads_per_batch;
+        unimplemented!("M13a: SocketPotential::with_batch_protocol (K-8)")
+    }
+
+    /// Configured chunk size for the batched protocol, or `None` if unchunked or in i-PI mode.
+    pub fn beads_per_batch(&self) -> Option<usize> {
+        unimplemented!("M13a: SocketPotential::beads_per_batch (K-8)")
+    }
 }
 
 /// One bead's reply: energy (Eh), 3N forces (Eh/bohr), virial (9, row-major, Eh).

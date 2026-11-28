@@ -104,6 +104,17 @@ pub enum PotentialConfig {
         /// Accept, read and write timeout, s, in (0, 1e9].
         timeout_s: f64,
     },
+    /// `kind = "socket"`, `protocol = "batch"` (K-8).
+    SocketBatch {
+        /// Where the server listens.
+        address: Address,
+        /// Number of clients to wait for.
+        n_clients: usize,
+        /// Accept, read and write timeout, s, in (0, 1e9].
+        timeout_s: f64,
+        /// `beads_per_batch`: chunk size c ≥ 1, or `None` (all P beads in one batch).
+        beads_per_batch: Option<usize>,
+    },
     /// `kind = "mace"` (feature `torch`): a TorchScript MACE export evaluated in-process (P-6),
     /// for the atoms of `system.symbols` (required with this kind).
     #[cfg(feature = "torch")]
@@ -249,6 +260,9 @@ impl Config {
                 u(u64::from(po.shift));
             }
             PotentialConfig::Socket { .. } => u(1),
+            PotentialConfig::SocketBatch { .. } => {
+                unimplemented!("M13a: config hash of PotentialConfig::SocketBatch")
+            }
             #[cfg(feature = "torch")]
             PotentialConfig::Mace {
                 device,
@@ -559,6 +573,8 @@ struct RawPotential {
     threads: Option<usize>,
     deterministic: Option<bool>,
     beads_per_graph: Option<usize>,
+    protocol: Option<String>,
+    beads_per_batch: Option<usize>,
 }
 
 impl RawPotential {
@@ -831,6 +847,9 @@ impl RawConfig {
                 PotentialConfig::Lj(lj)
             }
             RawKind::Socket => {
+                if po.protocol.is_some() || po.beads_per_batch.is_some() {
+                    unimplemented!("M13a: potential.protocol / potential.beads_per_batch (K-8)");
+                }
                 po.reject_keys("socket", &po.mace_keys())?;
                 if po.lj_keys().iter().any(|&(_, present)| present) {
                     return Err(CliError::Parse(
