@@ -1,5 +1,11 @@
 # M8b study: nuclear quantum effects on N-methylacetamide in water with MACE-OFF23
 
+Status: **complete and merged (2026-11-12).** Outcome: quantum effects lengthen ⟨r_NH⟩ by
+0.016 Å and widen its distribution 3×, and lower the water g_OO and g_OH peaks; the solute
+hydrogen-bond changes are not resolved with one solute; P = 8 is not converged in E_vir; the
+float32 runs carry a constant +0.093 eV per box (proposal 1, taken up in M9a). Details in the
+Writeup.
+
 Experiment record for MILESTONE_8 "M8b study" (WORKFLOW "Experiments"). The plan is written and
 approved before any production run; the log is appended as work proceeds; the writeup comes last
 and its claims cite log entries. Only merged engine code is used (`main` at f313da9 or later

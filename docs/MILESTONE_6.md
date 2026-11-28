@@ -1,6 +1,6 @@
 # Milestone 6: In-process torch backend, MACE-OFF23, gas-phase ML-RPMD
 
-Status: **approved (2026-11-01)**: M6a done; M6b amended after the spike and approved; M6c as drafted. Three phases, run in order:
+Status: **merged (2026-11-04)**; approved (2026-11-01): M6a done; M6b amended after the spike and approved; M6c as drafted. Three phases, run in order:
 
 | Phase | Flow | Output |
 | --- | --- | --- |

@@ -1,7 +1,10 @@
 # Validation results
 
-Agreement of pimd-rs with every reference used in milestones M1–M7a, and the performance table.
-M1–M4 numbers from branch `milestone-4`, M5 numbers from branch `milestone-5`, M6b numbers from branch `milestone-6`, M7a numbers from branch `milestone-7` (pimd-rs 0.1.0, rustc 1.96.0). Every number below has one of these sources:
+Agreement of pimd-rs with every reference used in milestones M1–M8a, and the performance table.
+M1–M4 numbers are from branch `milestone-4`; the M5 and later sections name their branch and
+commit (pimd-rs 0.1.0, rustc 1.96.0). The M10a MACE socket client measurement is in
+[`docs/experiments/m10-profiling-spike.md`](../docs/experiments/m10-profiling-spike.md). Every
+number below has one of these sources:
 
 - **[run]**: printed by the long validation suite, run for this file with
   `RAYON_NUM_THREADS=4 cargo test --workspace --release --all-features -- --nocapture`
@@ -459,5 +462,9 @@ pairs and scales to 4 threads.
 python3 validation/run_neon.py                        # ~11 min on the machine above (5 chains, 2 threads each)
 pixi run -e ref python validation/make_plots.py       # seconds; writes validation/plots/
 ./validation/benchmark.sh                             # ~3.5 min; prints the table above
-RAYON_NUM_THREADS=4 cargo test --workspace --release --all-features -- --nocapture
+CHECK_LONG=1 ./scripts/check.sh                       # long validation; add CHECK_IPI=1 for the M5 water/xTB run
+                                                      # and CHECK_TORCH=1 (with PIMD_MACE_MODEL) for M6b and M8a
 ```
+
+The per-section commands above add `-- --nocapture` to print the numbers. Since M6,
+`--all-features` also enables `torch` and needs libtorch from the pixi `ml` environment.

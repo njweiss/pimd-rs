@@ -1,5 +1,10 @@
 # M6c study: nuclear quantum effects in gas-phase water with MACE-OFF23
 
+Status: **complete (2026-11-04), merged with M6.** Outcome: at 300 K the quantum energy shift of
+one water molecule is 0.0175 Eh with MACE-OFF23 small (7 % above GFN2-xTB) and within 2.5 % of
+the harmonic prediction; the primitive/virial gap at P = 32 is an O(dt²) bias that extrapolates
+to zero. Details in the Writeup.
+
 Experiment record for MILESTONE_6 "M6c: study" (WORKFLOW "Experiments"). The plan is written and
 approved before any production run; the log is appended as work proceeds; the writeup comes last
 and its claims cite log entries. Only merged engine code is used (`main` at 9c6096b or later

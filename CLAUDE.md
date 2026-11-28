@@ -8,6 +8,7 @@ Rust path-integral MD engine with a model-agnostic MLIP hook. This file is the s
 - `docs/WORKFLOW.md`: the three-phase process (tests, implement, review), tolerance policy, mutant list, signature-revision path.
 - `docs/MILESTONE_N.md`: the brief for each milestone: in-scope IDs, exact signatures, required tests.
 - `docs/QUESTIONS.md`: anything ambiguous or wrong. Add an entry; do not work around it.
+- `docs/experiments/*.md`: spike and study records (plan before measuring, append-only log, writeup).
 - `.claude/commands/`: `/write-tests N`, `/implement N`, `/review N`.
 
 ## Hard rules
@@ -23,7 +24,9 @@ Rust path-integral MD engine with a model-agnostic MLIP hook. This file is the s
 ```bash
 ./scripts/check.sh              # the pass/fail gate (fmt, clippy, tests at 1 and 4 threads, test lock)
 CHECK_LONG=1 ./scripts/check.sh # adds long validation (feature `long-validation`) and reference-data checks
-CHECK_LONG=1 CHECK_IPI=1 ./scripts/check.sh # also regenerates the i-PI reference (~34 min); before merging
+CHECK_LONG=1 CHECK_IPI=1 ./scripts/check.sh # also water/xTB socket validation (~1 h) and the slow i-PI references (neon ~34 min, water/xTB ~1 h); before merging
+CHECK_TORCH=1 ./scripts/check.sh             # also the in-process torch backend, inside `pixi run -e ml`
+CHECK_CUEQ=1 ./scripts/check.sh              # also the MACE socket client with cuEquivariance (GPU, local .venv-cueq)
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
@@ -60,6 +63,7 @@ pixi run test-validation        # same as CHECK_LONG=1 ./scripts/check.sh
 | M8 Solvated ligand (NMA in water, periodic MACE) | spike done; M8a merged (2026-11-07); M8b study merged (2026-11-12) |
 | M9 Misc (v2 MACE export with f64 reference energies, `pimd-traj` export) | merged (2026-11-13) |
 | M10a Supported MACE socket client (e3nn or cuEquivariance, K-7) | merged (2026-11-13); M10 profiling spike done |
+| M11 Study: dynamics failure modes (no engine change) | tier 1 Morse OH accepted (2026-11-15); tier 2 gas-phase H₂O, MACE-OFF23 small, accepted (2026-11-28); Q43 open |
 
 Update this table when a milestone merges.
 

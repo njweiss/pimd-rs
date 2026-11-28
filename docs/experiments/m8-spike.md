@@ -1,5 +1,10 @@
 # M8 spike: periodic MACE-OFF for N-methylacetamide in water: cost, memory, stability
 
+Status: **done (2026-11-05).** Outcome: MACE cost and memory are linear in edges; NMA + 216
+at P = 32 fits only in bead chunks (c = 8 for small float32 on 8 GB); classical MD of the box is
+stable; the M8b budget is ≈ 91 h of GPU time. The recommendations went into the M8a brief
+(docs/MILESTONE_8.md).
+
 Experiment record for MILESTONE_8 "M8 spike" (WORKFLOW "Experiments"). The plan is written and
 committed before any measurement; the log is appended as work proceeds (including failures); the
 results tables and the writeup with recommendations for the M8a brief and M8b come last, and their

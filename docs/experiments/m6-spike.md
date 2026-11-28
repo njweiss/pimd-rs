@@ -1,5 +1,9 @@
 # M6a spike: in-process torch backend for MACE
 
+Status: **done (2026-11-01).** Outcome: `tch` 0.26 + TorchScript chosen as the in-process
+backend; float64 matches Python MACE to rounding on CPU and CUDA; bitwise determinism needs the
+TorchScript profiling executor off. The recommendation became M6b (docs/MILESTONE_6.md).
+
 Experiment record for MILESTONE_6 "M6a: spike" (WORKFLOW "Experiments"). Plan written before any
 measurement; the log below is appended as work proceeds; the writeup and recommendation come last.
 Code: `spikes/m6-torch/` (standalone Cargo project, not a workspace member, not maintained after

@@ -1,6 +1,6 @@
 # M11 study: failure modes of ring-polymer dynamics methods, tier 1 (Morse OH, exact reference)
 
-Status: **tier 1 complete (2026-11-15); results and writeup below; Ω rule: owner accepted option (a).** Experiment flow: this plan is
+Status: **tier 1 complete (2026-11-15); results and writeup below; Ω rule: owner accepted option (a).** Tier 2 (gas-phase H₂O): docs/experiments/m11-tier2-water.md, complete 2026-11-28. Experiment flow: this plan is
 committed before any measurement; the log is appended as runs happen; results and writeup cite
 the log. No engine change: the engine is used as merged (main at b95f3d1).
 

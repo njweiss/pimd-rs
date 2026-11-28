@@ -1,5 +1,10 @@
 # M10 spike: where does an ML-PIMD step go, and can the model run faster?
 
+Status: **done (2026-11-13).** Outcome: the MACE evaluation is the whole step; NVIDIA's
+cuEquivariance kernels cannot run in process but through the socket backend give 4.5× at P = 32;
+this became M10a (docs/MILESTONE_10.md), whose supported client measured 413 ms per step (4.6×).
+Details in Results, Writeup and the M10a measurement at the end.
+
 Experiment record (WORKFLOW "Experiments"). The plan is written and committed before any
 measurement; the log is appended as work proceeds (including failures); results and the writeup,
 with a recommendation on an optimization milestone and the budget of a dynamics study, come last,
