@@ -168,6 +168,9 @@ pub struct OutputConfig {
     pub checkpoint_every: usize,
     /// Write a `trajectory.xyz` frame at production steps s with s % trajectory_every == 0.
     pub trajectory_every: Option<usize>,
+    /// Write per-segment correlation rows (`segment_c_vv.csv`, and `segment_c_xx.csv` without a
+    /// cell) when `[dynamics]` is configured (default `false`; outside config hash).
+    pub segment_correlations: bool,
 }
 
 /// RDF histogram settings (E-7).
@@ -901,6 +904,7 @@ impl RawConfig {
                 .trajectory_every
                 .map(|t| at_least_one("output.trajectory_every", t))
                 .transpose()?,
+            segment_correlations: false,
         };
 
         let dynamics = dy

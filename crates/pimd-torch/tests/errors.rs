@@ -121,24 +121,53 @@ fn cuda_unavailable_is_backend_error() {
     }
 }
 
-/// The element symbols H (1) through I (53), in order (periodic table).
-const ELEMENTS: [&str; 53] = [
-    "H", "He", "Li", "Be", "B", "C", "N", "O", "F", "Ne", "Na", "Mg", "Al", "Si", "P", "S", "Cl",
-    "Ar", "K", "Ca", "Sc", "Ti", "V", "Cr", "Mn", "Fe", "Co", "Ni", "Cu", "Zn", "Ga", "Ge", "As",
-    "Se", "Br", "Kr", "Rb", "Sr", "Y", "Zr", "Nb", "Mo", "Tc", "Ru", "Rh", "Pd", "Ag", "Cd", "In",
-    "Sn", "Sb", "Te", "I",
+/// The 118 IUPAC element symbols H (1) through Og (118), in order of atomic number, ten per row
+/// (periodic table; IUPAC names of 2016 for 113, 115, 117, 118).
+const ELEMENTS: [&str; 118] = [
+    "H", "He", "Li", "Be", "B", "C", "N", "O", "F", "Ne", // 1–10
+    "Na", "Mg", "Al", "Si", "P", "S", "Cl", "Ar", "K", "Ca", // 11–20
+    "Sc", "Ti", "V", "Cr", "Mn", "Fe", "Co", "Ni", "Cu", "Zn", // 21–30
+    "Ga", "Ge", "As", "Se", "Br", "Kr", "Rb", "Sr", "Y", "Zr", // 31–40
+    "Nb", "Mo", "Tc", "Ru", "Rh", "Pd", "Ag", "Cd", "In", "Sn", // 41–50
+    "Sb", "Te", "I", "Xe", "Cs", "Ba", "La", "Ce", "Pr", "Nd", // 51–60
+    "Pm", "Sm", "Eu", "Gd", "Tb", "Dy", "Ho", "Er", "Tm", "Yb", // 61–70
+    "Lu", "Hf", "Ta", "W", "Re", "Os", "Ir", "Pt", "Au", "Hg", // 71–80
+    "Tl", "Pb", "Bi", "Po", "At", "Rn", "Fr", "Ra", "Ac", "Th", // 81–90
+    "Pa", "U", "Np", "Pu", "Am", "Cm", "Bk", "Cf", "Es", "Fm", // 91–100
+    "Md", "No", "Lr", "Rf", "Db", "Sg", "Bh", "Hs", "Mt", "Ds", // 101–110
+    "Rg", "Cn", "Nh", "Fl", "Mc", "Lv", "Ts", "Og", // 111–118
 ];
 
-/// Public API: `atomic_number` maps H … I to 1 … 53 (exact enumeration) and returns `None` for
-/// anything else: Xe (54, beyond I), the empty string, lower case, upper-case two-letter forms,
-/// surrounding whitespace, isotope labels and numbers.
+/// P-6 (public API; MILESTONE_12 decision 4, amending the M6 test): `atomic_number` maps the 118
+/// IUPAC element symbols H … Og to 1 … 118 (exact enumeration, plus spot checks by atomic number
+/// written independently of the table) and returns `None` for anything else: the empty string,
+/// lower case, upper-case two-letter forms, surrounding whitespace, isotope labels, numbers,
+/// unknown symbols and the systematic placeholder names (Uue for 119; Uuo, Og's name before 2016).
 #[test]
 fn atomic_number_h_through_i() {
     for (k, s) in ELEMENTS.iter().enumerate() {
         assert_eq!(atomic_number(s), Some(k as u8 + 1), "{s}");
     }
+    for (s, z) in [
+        ("Xe", 54),
+        ("Cs", 55),
+        ("La", 57),
+        ("Lu", 71),
+        ("W", 74),
+        ("Au", 79),
+        ("U", 92),
+        ("Lr", 103),
+        ("Rf", 104),
+        ("Ds", 110),
+        ("Nh", 113),
+        ("Ts", 117),
+        ("Og", 118),
+    ] {
+        assert_eq!(atomic_number(s), Some(z), "{s}");
+    }
     for s in [
-        "Xe", "Cs", "U", "", "h", "o", "HE", "CL", " H", "H ", "D", "T", "X", "1", "Hx",
+        "", "h", "o", "HE", "CL", " H", "H ", "D", "T", "X", "1", "Hx", "Xx", "og", "OG", "Uue",
+        "Uuo", "Uus", "119", "Xe ",
     ] {
         assert_eq!(atomic_number(s), None, "{s:?}");
     }

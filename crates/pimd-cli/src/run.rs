@@ -153,6 +153,33 @@ pub fn run_from_checkpoint(
     d.production(config, out_dir)
 }
 
+/// As `run`, stopping cooperatively once `stop` is set (MILESTONE_12): set during equilibration,
+/// the run stops before the next step without writing `checkpoint.bin` and returns
+/// `CliError::Io` of kind `Interrupted`; set during production, it stops at the next step end
+/// (plain PIMD) or cycle end (`[dynamics]`), flushes its outputs, writes `checkpoint.bin` (and
+/// `correlations.csv`, `rdf.csv` when configured) and returns the summary with `n_steps` = the
+/// production step reached.
+pub fn run_until(
+    config: &Config,
+    out_dir: &Path,
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<RunSummary, CliError> {
+    let _ = (config, out_dir, stop);
+    unimplemented!("MILESTONE_12: run_until")
+}
+
+/// As `run_from_checkpoint`, stopping cooperatively once `stop` is set, as `run_until` does in
+/// production (MILESTONE_12).
+pub fn run_from_checkpoint_until(
+    config: &Config,
+    checkpoint: &Path,
+    out_dir: &Path,
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<RunSummary, CliError> {
+    let _ = (config, checkpoint, out_dir, stop);
+    unimplemented!("MILESTONE_12: run_from_checkpoint_until")
+}
+
 /// Everything a run carries from step to step; exactly what `checkpoint.bin` stores.
 struct Driver {
     sim: RingPolymerSim,

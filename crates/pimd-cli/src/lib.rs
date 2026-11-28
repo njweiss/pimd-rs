@@ -13,4 +13,6 @@ pub use config::{
     SamplingConfig, SystemConfig,
 };
 pub use error::CliError;
-pub use run::{Correlations, RunSummary, run, run_from_checkpoint};
+pub use run::{
+    Correlations, RunSummary, run, run_from_checkpoint, run_from_checkpoint_until, run_until,
+};

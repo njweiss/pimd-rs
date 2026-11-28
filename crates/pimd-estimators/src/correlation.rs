@@ -133,6 +133,12 @@ impl CentroidCorrelation {
         Ok(())
     }
 
+    /// C_seg of the most recently closed segment, length `n_lags`; `None` before the first
+    /// `end_segment` call or after `from_bytes` (not serialised in checkpoints).
+    pub fn last_segment(&self) -> Option<&[f64]> {
+        unimplemented!("MILESTONE_12: CentroidCorrelation::last_segment")
+    }
+
     /// Number of closed segments.
     pub fn n_segments(&self) -> usize {
         self.n_segments
