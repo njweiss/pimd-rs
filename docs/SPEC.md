@@ -126,7 +126,14 @@ Ring-polymer dynamics for Kubo-transformed time-correlation functions of the cen
   - Precision: `--dtype float64` (default) or `float32`; with float32 the model is cast before any conversion and positions enter in float32, outputs leave as float64 (D-1).
   - Backend: `--backend e3nn` (default) or `cueq` (`mace.cli.convert_e3nn_cueq`, CUDA only).
   - Virial: zeros (K-6; the engine reads it only for P = 1, and no estimator uses it).
-  - Stateless between calls; torch runs one intra-op thread; imports its i-PI protocol loop from `crates/pimd-socket/scripts/ipi_protocol.py` (no runtime dependency on `tests/`).
+  - Stateless between calls; torch runs one intra-op thread; imports its i-PI protocol loop from `crates/pimd-socket/scripts/ipi_protocol.py` (no runtime dependency on `tests/`). With `--batch`, speaks K-8 (`serve_batch` in `ipi_protocol.py`), evaluating all `b` beads of each `BATCHPOS` as one batched MACE graph with the same edges, f64 Σ E0, U-2 constants, precision, and error rules as single-bead mode.
+- **K-8** Batched socket protocol (`SocketPotential::with_batch_protocol`, config `protocol = "batch"`). Extends K-2 with three 12-byte ASCII headers (`BATCHPOS    `, `GETBATCH    `, `BATCHREADY  `), little-endian `i32`/`f64`, atomic units (U-1):
+  - Handshake (`STATUS`, `READY`, `NEEDINIT`, `INIT` with the chunk's first bead index and empty string) and shutdown (`EXIT`) as K-2 / K-4 / K-6.
+  - `BATCHPOS`: cell `h` (9 `f64`, row-major, K-3), `h⁻¹` (9 `f64`), chunk bead count `b` (`i32`, `b ≥ 1`), atom count `N` (`i32`), `b·N·3` positions (`f64`, bead-major `[b, N, 3]`, bohr); followed by `GETBATCH`.
+  - `BATCHREADY`: bead count `b` (`i32`), atom count `N` (`i32`), `b` energies (`f64`, Eh), `b·N·3` forces (`f64`, Eh/bohr, bead-major), `b·9` virials (`f64`, Eh, row-major per bead), extra-string length (`i32`, ≥ 0) and extra bytes (discarded in bounded chunks, Q21).
+  - Chunking: the P beads are split into consecutive chunks of size `c = beads_per_batch` (default `c = P`; last chunk holds `P mod c` beads). Chunk `m` (0-based) is evaluated by client `m mod n_clients` in ascending `m` per client; clients run concurrently; results are stored by bead index (D-3).
+  - Errors (K-5): wrong `b` or `N`, non-finite energy/force/virial, unexpected header, EOF, or timeout → `PotentialError::Backend` naming the lowest failing bead index (the chunk's first bead for framing/I/O errors, or `first + local_b` for non-finite values in bead `local_b`). `virial` is `Some(W_0)` for `P = 1` and `None` for `P > 1` (K-6).
+- **K-9** `crates/pimd-socket/scripts/ase_client.py` is an i-PI (K-2) and batched (K-8, `--batch`) socket client wrapping a user-supplied ASE `Calculator` or batch callable (`--calculator module:Class [--kwargs JSON]` or `--factory file.py:func`), reading species from `--config` (as K-7), converting bohr ↔ Å and eV ↔ Eh with the U-2 constants only (never `ase.units`), checking orthorhombic/gas-phase cells and atom counts as K-7, and keeping no state between calls.
 
 ## 10. Neighbor lists
 
@@ -150,6 +157,8 @@ Ring-polymer dynamics for Kubo-transformed time-correlation functions of the cen
 | M9 | M9a MACE export interface v2 (reference energies in f64); M9b `pimd-traj` trajectory export | A/B/C |
 | M10 | Profiling spike; M10a supported MACE socket client, e3nn or cuEquivariance (K-7) | spike: experiment; M10a: A/B/C |
 | M11 | Study of dynamics failure modes: tier 1 Morse OH (exact reference), tier 2 gas-phase H₂O with MACE-OFF23 | experiment log; no engine change |
+| M12 | Pre-release polish: PA-CMD `t_est_k` fix, per-segment correlations, `SIGINT`/`SIGTERM` checkpointing, `--overwrite`, orthorhombic `pimd-traj`, standalone `ipi_protocol.py`, Z = 1..118; R1 (`v0.1.0`) | A/B/C |
+| M13 | M13a persistent socket workers & batched socket protocol (K-8); M13b batched MACE client & generic ASE client (K-9) | A/B/C |
 
 Notes for later milestones:
 
