@@ -1,6 +1,7 @@
 # M11 study, tier 2: dynamics failure modes in gas-phase H₂O (MACE-OFF23 small)
 
-Status: **tier 2 complete (2026-11-28); results and writeup below, awaiting owner review.** Experiment flow: this plan is
+Status: **tier 2 complete (2026-11-28); results accepted by the owner (2026-11-28).** Open:
+PA-CMD Ω/P check at 150 K (not run), QUESTIONS.md Q43. Experiment flow: this plan is
 committed before any measurement; the log is appended as runs happen; results and writeup cite
 the log. No engine change: the engine is used as merged (main at 9161d43).
 
@@ -600,3 +601,6 @@ Single failures: RPMD's stretch at 300 K (+41.4 against 40.5, marginal) and PA-C
 - Decide whether to check PA-CMD's Ω and P at 150 K (one Ω = 32 000 run at Δt 0.025 fs is ≈ 18 h,
   beyond the remaining ≈ 8 h of the cap).
 - Q43 (the primitive estimator's Δt bias).
+
+**Owner decision (2026-11-28):** results accepted as written. The 150 K PA-CMD Ω/P check and
+Q43 remain open.
