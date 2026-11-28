@@ -15,9 +15,10 @@ Each POSDATA is one bead, evaluated from the positions and the cell alone (no st
 calls): edges as the in-process adapter builds them (SPEC P-6, float64, bohr), MACE's interaction
 energy in the model dtype cast to float64 plus Σ E0 summed in float64 from the model's
 `atomic_energies_fn` (as the v2 export), forces from autograd, units converted with the U-2
-constants below. The protocol loop is the M5 client's `serve` (imported by path). Bad input (an
-unknown element, a non-orthorhombic cell, r_max ≥ L_min/2, a wrong atom count) exits non-zero; the
-engine then sees a closed connection or no client (`Backend`, K-5).
+constants below. The protocol loop is `serve` of crates/pimd-socket/scripts/ipi_protocol.py
+(imported by path). Bad input (an unknown element, a non-orthorhombic cell, r_max ≥ L_min/2, a
+wrong atom count) exits non-zero; the engine then sees a closed connection or no client
+(`Backend`, K-5).
 """
 
 import argparse
@@ -27,7 +28,7 @@ import sys
 import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-IPI = os.path.join(HERE, "../../pimd-socket/tests/clients/ipi_client.py")
+IPI = os.path.join(HERE, "../../pimd-socket/scripts/ipi_protocol.py")
 
 BOHR_IN_ANGSTROM = 0.529177210903  # SPEC U-2
 HARTREE_IN_EV = 27.211386245988  # SPEC U-2
@@ -171,14 +172,14 @@ def main():
     ap.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     ap.add_argument("--patience", type=float, default=120.0, help="seconds to retry connecting")
     a = ap.parse_args()
-    # Importing the M5 client pins OMP/BLAS threads to 1 before torch is imported.
-    spec = importlib.util.spec_from_file_location("ipi_client", IPI)
-    ipi_client = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(ipi_client)
+    # Importing the protocol module pins OMP/BLAS threads to 1 before torch is imported.
+    spec = importlib.util.spec_from_file_location("ipi_protocol", IPI)
+    ipi_protocol = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ipi_protocol)
     client = MaceClient(a)
-    sock = ipi_client.connect(a.address, a.patience)
+    sock = ipi_protocol.connect(a.address, a.patience)
     try:
-        return ipi_client.serve(sock, client)
+        return ipi_protocol.serve(sock, client)
     finally:
         sock.close()
 
