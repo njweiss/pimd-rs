@@ -168,7 +168,7 @@ fn threads_validated() {
 }
 
 /// P-6 config validation: `symbols` are required with kind = "mace" and must be element symbols
-/// (H … I, `pimd_torch::atomic_number`), else rejected naming `system.symbols`. A known element
+/// (H … Og, `pimd_torch::atomic_number`), else rejected naming `system.symbols`. A known element
 /// that the model lacks parses (the model is checked when it is loaded; `run_mace.rs`).
 #[test]
 fn symbols_required_and_known() {
@@ -176,7 +176,7 @@ fn symbols_required_and_known() {
     rejected_naming(&remove(&base(), "symbols"), &["system.symbols"]);
     for v in [
         r#"["O", "H", "Xx"]"#,
-        r#"["O", "H", "Xe"]"#,
+        r#"["O", "H", "Uue"]"#,
         r#"["O", "H", "h"]"#,
         r#"["O", "H", "D"]"#,
         r#"["O1", "H", "H"]"#,

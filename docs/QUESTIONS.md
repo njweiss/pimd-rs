@@ -12,39 +12,8 @@ Proposed resolution:
 Owner decision:
 ```
 
-Number new entries from Q44. Once an entry is resolved and its decision is written into SPEC, WORKFLOW or a
+Number new entries from Q46. Once an entry is resolved and its decision is written into SPEC, WORKFLOW or a
 brief, it moves to the index below; the full text stays in git history.
-
-## Q44 (open) — M6 config test still rejects "Xe" after decision 4 (Z = 1..118)
-Milestone: 12   Raised by: test author
-Spec text: P-6 / MILESTONE_12 decision 4: "`pimd_torch::atomic_number`: Expanded to all 118 IUPAC element
-symbols H (1) through Og (118). Phase A is authorized to amend `atomic_number_h_through_i` in
-`crates/pimd-torch/tests/errors.rs`".
-Test or code: `crates/pimd-cli/tests/config_mace.rs:179` (`symbols_required_and_known`, feature `torch`).
-What seems wrong / ambiguous: that locked M6 test lists `["O", "H", "Xe"]` among the configs that must be
-rejected naming `system.symbols` (config validation goes through `pimd_torch::atomic_number`). Once Xe maps
-to 54 the config parses and the test fails under `CHECK_TORCH=1`. Decision 4 authorizes amending only
-`errors.rs`, so Phase A has not touched `config_mace.rs`. The default `check.sh` is unaffected (the file is
-`#![cfg(feature = "torch")]`).
-Proposed resolution: authorize the same kind of amendment as Q28/Q31: in `config_mace.rs:179` replace
-`"Xe"` by `"Uue"` (no IUPAC symbol; still exercises "unknown element"), and in the doc comment at line 171
-"(H … I, …)" by "(H … Og, …)". Nothing else in the file changes.
-Owner decision:
-
-## Q45 (open) — run.log changes for every run when `OutputConfig` gains `segment_correlations`
-Milestone: 12   Raised by: test author
-Spec text: MILESTONE_12 "Clarifications": "When `segment_correlations = false`: no `segment_c_*.csv` files
-are created; all outputs and `e6008c9` hashes are unchanged bitwise."
-Test or code: `crates/pimd-cli/src/run.rs` `write_log` (echoes `config (atomic units) = {config:#?}`);
-`crates/pimd-cli/src/config.rs` `OutputConfig` (derived `Debug`).
-What seems wrong / ambiguous: the new public field appears in the derived `Debug` of `Config`, so run.log
-gains a line `segment_correlations: false,` in every run, including runs that do not set the key. No test
-pins run.log bytes (the M12 tests compare checkpoint.bin, segments.csv, correlations.csv and observables.csv
-with recorded hashes, and run.log only between runs of the same build), so "all outputs unchanged bitwise"
-is enforced for the data files only.
-Proposed resolution: read "all outputs" as the data files (observables.csv, segments.csv, correlations.csv,
-checkpoint.bin, rdf.csv, trajectory.xyz) and accept the extra run.log line; no hand-written `Debug`.
-Owner decision:
 
 ## Resolved (index)
 
@@ -95,3 +64,5 @@ Code and tests cite these numbers. Each decision now lives where the last column
 | Q41 | Test 6 uses `tiny_mace_cueq.model` (`use_reduced_cg = False`); the cueq converter trusts that flag; README notes the failure mode | MILESTONE_10 "Clarifications" |
 | Q42 | Details pinned by the M10a tests (hand-written i-PI server for test 4, unknown-element routes, strict r_max < L_min/2, relative `positions_xyz` resolved against the working directory, equivalent cutoff mutants, test data sources) | MILESTONE_10 "Clarifications"; SPEC K-7 |
 | Q43 | Primitive-estimator Δt bias at large P documented in SPEC E-1 (prefer E_vir at large P); BCOCB deferred | SPEC E-1; MILESTONE_12 decision 1 |
+| Q44 | Expanding `atomic_number` to H..Og allows replacing `"Xe"` with `"Uue"` (and updating the doc comment) in locked M6 test `crates/pimd-cli/tests/config_mace.rs:171,179` | MILESTONE_12 decision 4; Clarifications |
+| Q45 | "All outputs unchanged bitwise" with `segment_correlations = false` refers to data files (`observables.csv`, `segments.csv`, `correlations.csv`, `checkpoint.bin`, `rdf.csv`, `trajectory.xyz`); the extra `{config:#?}` line in `run.log` is accepted | MILESTONE_12 Clarifications |

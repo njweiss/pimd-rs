@@ -99,7 +99,7 @@ pub fn run_from_checkpoint_until(
     - Header: `segment,step,lag_0,lag_1,...,lag_{n_lags-1}`
     - One row per closed segment (`segment` counted from 0, `step` = production step at segment end, matching `segments.csv`), values in atomic units formatted with `{}`.
     - Flushed on checkpoint and at end of run. After a restart, the new `out_dir` holds only rows for segments after the checkpoint (concatenating with earlier legs gives all segments).
-  - When `segment_correlations = false`: no `segment_c_*.csv` files are created; all outputs and `e6008c9` hashes are unchanged bitwise.
+  - When `segment_correlations = false`: no `segment_c_*.csv` files are created; all data outputs (`observables.csv`, `segments.csv`, `correlations.csv`, `checkpoint.bin`, `rdf.csv`, `trajectory.xyz`) and `e6008c9` hashes are unchanged bitwise; `run.log` gains `segment_correlations: false,` in its `{config:#?}` echo (Q45).
 - **Cooperative stop (`run_until`, `run_from_checkpoint_until`) and `pimd-rs` signal handling:**
   - During equilibration (`n_equil`), check `stop.load(Ordering::Relaxed)` before each step; if set, stop immediately without writing `checkpoint.bin` and return `Err(CliError::Io(std::io::Error::new(std::io::ErrorKind::Interrupted, "interrupted during equilibration")))` (so an unequilibrated state is never checkpointed).
   - During production:
@@ -122,7 +122,7 @@ pub fn run_from_checkpoint_until(
   - `crates/pimd-socket/tests/clients/ipi_client.py` is **not modified** (locked M5 test code).
 - **`pimd_torch::atomic_number` (decision 4):**
   - Maps all 118 IUPAC element symbols `"H"` (1) through `"Og"` (118) to `Some(z)`; anything else (empty, wrong case, whitespace, `"D"`, `"T"`, `"X"`, unknown) returns `None`.
-  - `crates/pimd-torch/tests/errors.rs::atomic_number_h_through_i` is updated in Phase A to test all 118 elements (removing `"Xe"`, `"Cs"`, `"U"` from the rejected list).
+  - `crates/pimd-torch/tests/errors.rs::atomic_number_h_through_i` is updated in Phase A to test all 118 elements (removing `"Xe"`, `"Cs"`, `"U"` from the rejected list), and `crates/pimd-cli/tests/config_mace.rs:171,179` replaces `"Xe"` with `"Uue"` (Q44).
 
 ## Required tests (Phase A)
 
