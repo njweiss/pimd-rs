@@ -390,8 +390,23 @@ fn potential(config: &Config) -> Result<Box<dyn Potential>, CliError> {
                 timeout,
             )?)
         }
-        PotentialConfig::SocketBatch { .. } => {
-            unimplemented!("M13a: batched socket potential (K-8)")
+        PotentialConfig::SocketBatch {
+            address,
+            n_clients,
+            timeout_s,
+            beads_per_batch,
+        } => {
+            let timeout = Duration::try_from_secs_f64(*timeout_s)
+                .map_err(|_| invalid("potential.timeout_s", *timeout_s))?;
+            Box::new(
+                SocketPotential::bind_and_accept(
+                    address,
+                    config.system.n_atoms,
+                    *n_clients,
+                    timeout,
+                )?
+                .with_batch_protocol(*beads_per_batch)?,
+            )
         }
         #[cfg(feature = "torch")]
         PotentialConfig::Mace {

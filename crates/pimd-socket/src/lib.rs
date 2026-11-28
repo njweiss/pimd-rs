@@ -1,13 +1,16 @@
 //! i-PI protocol socket backend (SPEC §9a, K-1 … K-6): `SocketPotential` acts as the i-PI
 //! *server*, sends bead positions to external force-provider clients and receives their energies,
 //! forces and virials. All quantities on the wire are Hartree atomic units (U-1), so the engine
-//! converts nothing. The engine never starts a client or knows its model (P-1, K-1).
+//! converts nothing. The engine never starts a client or knows its model (P-1, K-1). Each client is
+//! served by a persistent worker thread; `with_batch_protocol` switches to the batched protocol
+//! (K-8), which sends chunks of beads per message.
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -112,12 +115,49 @@ struct Client {
     broken: bool,
 }
 
+/// Which wire protocol the server speaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Protocol {
+    /// K-2: one bead per `POSDATA`.
+    Ipi,
+    /// K-8: consecutive chunks of `beads_per_batch` beads (`None` = all P) per `BATCHPOS`.
+    Batch(Option<usize>),
+}
+
+/// One call, shared by all workers: h and h⁻¹ (K-3), the positions `[P, N, 3]` (bohr), N, the
+/// work units `(first bead, bead count)` in ascending order, the number of clients (unit m goes
+/// to client m mod `stride`) and whether the units are K-8 chunks.
+struct Job {
+    cell_bytes: Vec<u8>,
+    positions: Vec<f64>,
+    n_atoms: usize,
+    units: Vec<(usize, usize)>,
+    stride: usize,
+    batch: bool,
+}
+
+/// One unit's outcome: its beads' results, or the failing bead index and the message.
+type UnitOutcome = Result<Vec<BeadResult>, (usize, String)>;
+
+/// What a worker reports for one call: `(unit index, outcome)` in ascending unit order.
+type WorkerReply = Vec<(usize, UnitOutcome)>;
+
+enum Command {
+    Evaluate(Arc<Job>, mpsc::Sender<WorkerReply>),
+    Exit,
+}
+
+/// A persistent thread that owns one client's stream (K-4).
+struct Worker {
+    commands: mpsc::Sender<Command>,
+    handle: thread::JoinHandle<()>,
+}
+
 /// An i-PI protocol server serving `n_clients` connected force clients (K-1).
 pub struct SocketPotential {
-    clients: Vec<Client>,
+    workers: Vec<Worker>,
     n_atoms: usize,
-    /// Accept, read and write timeout.
-    timeout: Duration,
+    protocol: Protocol,
     /// The Unix socket file this potential created, removed on drop (K-6).
     socket_file: Option<PathBuf>,
 }
@@ -179,17 +219,25 @@ fn nonblocking<T>(r: std::io::Result<T>) -> std::io::Result<Option<T>> {
 
 impl SocketPotential {
     /// Binds `address`, then waits up to `timeout` for `n_clients` clients (K-1), numbered in
-    /// accept order (K-4). `n_atoms` is the atom count N every client must return (K-5).
-    /// `timeout` also bounds every later read and write.
+    /// accept order (K-4), and starts one persistent worker thread per client. `n_atoms` is the
+    /// atom count N every client must return (K-5). `timeout` also bounds every later read and
+    /// write. The server speaks the i-PI protocol (K-2) until `with_batch_protocol`.
     ///
-    /// Errors: `PotentialError::Backend` if binding fails or fewer than `n_clients` clients
-    /// connect within `timeout`.
+    /// Errors: `PotentialError::InvalidParameter { what: "n_clients", value: 0.0 }` if
+    /// `n_clients == 0`, before anything is bound; `PotentialError::Backend` if binding fails or
+    /// fewer than `n_clients` clients connect within `timeout`.
     pub fn bind_and_accept(
         address: &Address,
         n_atoms: usize,
         n_clients: usize,
         timeout: Duration,
     ) -> Result<SocketPotential, PotentialError> {
+        if n_clients == 0 {
+            return Err(PotentialError::InvalidParameter {
+                what: "n_clients",
+                value: 0.0,
+            });
+        }
         let deadline = Instant::now() + timeout;
         let bind_err =
             |e: std::io::Error| PotentialError::Backend(format!("binding {address:?}: {e}"));
@@ -219,21 +267,34 @@ impl SocketPotential {
                 (accepted, None)
             }
         };
-        match accepted {
-            Ok(clients) => Ok(SocketPotential {
-                clients,
-                n_atoms,
-                timeout,
-                socket_file,
-            }),
+        let clients = match accepted {
+            Ok(clients) => clients,
             Err(e) => {
                 // Our own Unix socket file, which nothing else will remove.
                 if let Some(path) = &socket_file {
                     std::fs::remove_file(path).ok();
                 }
-                Err(e)
+                return Err(e);
             }
+        };
+        // From here on `Drop` stops the workers started so far and removes the socket file.
+        let mut pot = SocketPotential {
+            workers: Vec::with_capacity(n_clients),
+            n_atoms,
+            protocol: Protocol::Ipi,
+            socket_file,
+        };
+        for (k, client) in clients.into_iter().enumerate() {
+            let (commands, inbox) = mpsc::channel();
+            let handle = thread::Builder::new()
+                .name(format!("pimd-socket-client-{k}"))
+                .spawn(move || serve(k, client, timeout, &inbox))
+                .map_err(|e| {
+                    PotentialError::Backend(format!("starting the worker for client {k}: {e}"))
+                })?;
+            pot.workers.push(Worker { commands, handle });
         }
+        Ok(pot)
     }
 
     /// Switches this server to the batched wire protocol (K-8), sending consecutive chunks of
@@ -242,27 +303,77 @@ impl SocketPotential {
     /// Errors: `PotentialError::InvalidParameter { what: "beads per batch", value: 0.0 }` if
     /// `beads_per_batch == Some(0)`.
     pub fn with_batch_protocol(
-        self,
+        mut self,
         beads_per_batch: Option<usize>,
     ) -> Result<SocketPotential, PotentialError> {
-        let _ = beads_per_batch;
-        unimplemented!("M13a: SocketPotential::with_batch_protocol (K-8)")
+        if beads_per_batch == Some(0) {
+            return Err(PotentialError::InvalidParameter {
+                what: "beads per batch",
+                value: 0.0,
+            });
+        }
+        self.protocol = Protocol::Batch(beads_per_batch);
+        Ok(self)
     }
 
     /// Configured chunk size for the batched protocol, or `None` if unchunked or in i-PI mode.
     pub fn beads_per_batch(&self) -> Option<usize> {
-        unimplemented!("M13a: SocketPotential::beads_per_batch (K-8)")
+        match self.protocol {
+            Protocol::Ipi => None,
+            Protocol::Batch(c) => c,
+        }
     }
 }
 
 /// One bead's reply: energy (Eh), 3N forces (Eh/bohr), virial (9, row-major, Eh).
 type BeadResult = (f64, Vec<f64>, [f64; 9]);
 
-/// The request that is the same for every bead of a call: h and h⁻¹ (K-3) and N.
-struct Request<'a> {
-    cell_bytes: Vec<u8>,
-    positions: &'a [f64],
-    n_atoms: usize,
+/// Worker `k`: serves each `Evaluate` on its client, then sends `EXIT` when told to stop or
+/// when the server is gone (K-6).
+fn serve(k: usize, mut client: Client, timeout: Duration, inbox: &mpsc::Receiver<Command>) {
+    while let Ok(Command::Evaluate(job, reply)) = inbox.recv() {
+        reply.send(run_units(k, &mut client, &job, timeout)).ok();
+    }
+    client.stream.write_all(&header("EXIT")).ok();
+}
+
+/// Client `k` serves units k, k + stride, … in ascending order (K-4, K-8) and stops at its first
+/// failure, which names the failing bead.
+fn run_units(k: usize, client: &mut Client, job: &Job, timeout: Duration) -> WorkerReply {
+    let mut out = Vec::new();
+    for m in (k..job.units.len()).step_by(job.stride) {
+        let (first, b) = job.units[m];
+        if client.broken {
+            out.push((
+                m,
+                Err((
+                    first,
+                    format!("client {k} is unusable after an earlier failure"),
+                )),
+            ));
+            break;
+        }
+        let r = if job.batch {
+            exchange_batch(&mut client.stream, job, first, b)
+        } else {
+            exchange(&mut client.stream, job, first)
+                .map(|r| vec![r])
+                .map_err(|f| (0, f))
+        };
+        match r {
+            Ok(v) => out.push((m, Ok(v))),
+            Err((local, f)) => {
+                client.broken = true;
+                let msg = match f {
+                    Fault::Io(e) => io_message(&e, timeout),
+                    Fault::Protocol(m) => m,
+                };
+                out.push((m, Err((first + local, format!("client {k}: {msg}")))));
+                break;
+            }
+        }
+    }
+    out
 }
 
 fn read_bytes(s: &mut Stream, n: usize) -> std::io::Result<Vec<u8>> {
@@ -305,15 +416,15 @@ fn show(h: &[u8]) -> String {
     format!("{:?}", String::from_utf8_lossy(h))
 }
 
-/// One bead on one client (K-2, K-4): `STATUS` (answering `NEEDINIT` with `INIT` for bead `j` and
-/// an empty string, once), then `POSDATA` + `GETFORCE`, then the `FORCEREADY` reply.
-fn exchange(s: &mut Stream, req: &Request, j: usize) -> Result<BeadResult, Fault> {
+/// `STATUS` until `READY`, answering `NEEDINIT` with `INIT` for bead `j` and an empty string,
+/// once (K-2, K-4, K-8).
+fn handshake(s: &mut Stream, j: usize) -> Result<(), Fault> {
     let mut sent_init = false;
     loop {
         s.write_all(&header("STATUS"))?;
         let h = read_bytes(s, 12)?;
         if h == header("READY") {
-            break;
+            return Ok(());
         } else if h == header("NEEDINIT") && !sent_init {
             let mut w = header("INIT").to_vec();
             w.extend_from_slice(&(j as i32).to_le_bytes());
@@ -327,13 +438,55 @@ fn exchange(s: &mut Stream, req: &Request, j: usize) -> Result<BeadResult, Fault
             )));
         }
     }
-    let n = req.n_atoms;
+}
+
+/// Reads the extra-string length and discards that many bytes (K-2, K-8).
+fn discard_extra(s: &mut Stream) -> Result<(), Fault> {
+    let len = read_i32(s)?;
+    if len < 0 {
+        return Err(Fault::Protocol(format!(
+            "negative extra-string length {len}"
+        )));
+    }
+    // Q21: discard the extra string in bounded chunks instead of allocating `len` bytes.
+    let len = len as u64;
+    if std::io::copy(&mut (&mut *s).take(len), &mut std::io::sink())? != len {
+        return Err(Fault::Io(ErrorKind::UnexpectedEof.into()));
+    }
+    Ok(())
+}
+
+/// `Protocol` fault for the first non-finite value of one bead (energy, forces, virial).
+fn check_finite(energy: f64, forces: &[f64], virial: &[f64]) -> Result<(), Fault> {
+    if !energy.is_finite() {
+        return Err(Fault::Protocol(format!("non-finite energy {energy}")));
+    }
+    if forces.iter().any(|f| !f.is_finite()) {
+        return Err(Fault::Protocol("non-finite force".to_string()));
+    }
+    if virial.iter().any(|v| !v.is_finite()) {
+        return Err(Fault::Protocol("non-finite virial".to_string()));
+    }
+    Ok(())
+}
+
+fn virial_array(v: &[f64]) -> [f64; 9] {
+    let mut vir = [0.0; 9];
+    vir.copy_from_slice(v);
+    vir
+}
+
+/// One bead on one client (K-2, K-4): handshake, then `POSDATA` + `GETFORCE`, then the
+/// `FORCEREADY` reply.
+fn exchange(s: &mut Stream, job: &Job, j: usize) -> Result<BeadResult, Fault> {
+    handshake(s, j)?;
+    let n = job.n_atoms;
     let n3 = 3 * n;
-    let mut w = Vec::with_capacity(12 + req.cell_bytes.len() + 4 + 8 * n3 + 12);
+    let mut w = Vec::with_capacity(12 + job.cell_bytes.len() + 4 + 8 * n3 + 12);
     w.extend_from_slice(&header("POSDATA"));
-    w.extend_from_slice(&req.cell_bytes);
+    w.extend_from_slice(&job.cell_bytes);
     w.extend_from_slice(&(n as i32).to_le_bytes());
-    for x in &req.positions[j * n3..(j + 1) * n3] {
+    for x in &job.positions[j * n3..(j + 1) * n3] {
         w.extend_from_slice(&x.to_le_bytes());
     }
     w.extend_from_slice(&header("GETFORCE"));
@@ -354,39 +507,91 @@ fn exchange(s: &mut Stream, req: &Request, j: usize) -> Result<BeadResult, Fault
     }
     let forces = read_f64s(s, n3)?;
     let virial = read_f64s(s, 9)?;
-    let len = read_i32(s)?;
-    if len < 0 {
+    discard_extra(s)?;
+    check_finite(energy, &forces, &virial)?;
+    Ok((energy, forces, virial_array(&virial)))
+}
+
+/// The `BATCHREADY` reply to a chunk of `b` beads: energies, forces and virials (K-8).
+type BatchReply = (Vec<f64>, Vec<f64>, Vec<f64>);
+
+/// The framing part of one chunk (K-8): handshake with the chunk's first bead, `BATCHPOS` +
+/// `GETBATCH`, then the `BATCHREADY` reply with b and N checked and the extra string discarded.
+fn batch_round_trip(
+    s: &mut Stream,
+    job: &Job,
+    first: usize,
+    b: usize,
+) -> Result<BatchReply, Fault> {
+    handshake(s, first)?;
+    let n = job.n_atoms;
+    let n3 = 3 * n;
+    let mut w = Vec::with_capacity(12 + job.cell_bytes.len() + 8 + 8 * b * n3 + 12);
+    w.extend_from_slice(&header("BATCHPOS"));
+    w.extend_from_slice(&job.cell_bytes);
+    w.extend_from_slice(&(b as i32).to_le_bytes());
+    w.extend_from_slice(&(n as i32).to_le_bytes());
+    for x in &job.positions[first * n3..(first + b) * n3] {
+        w.extend_from_slice(&x.to_le_bytes());
+    }
+    w.extend_from_slice(&header("GETBATCH"));
+    s.write_all(&w)?;
+    let h = read_bytes(s, 12)?;
+    if h != header("BATCHREADY") {
         return Err(Fault::Protocol(format!(
-            "negative extra-string length {len}"
+            "unexpected reply {} to GETBATCH",
+            show(&h)
         )));
     }
-    // Q21: discard the extra string in bounded chunks instead of allocating `len` bytes.
-    let len = len as u64;
-    if std::io::copy(&mut (&mut *s).take(len), &mut std::io::sink())? != len {
-        return Err(Fault::Io(ErrorKind::UnexpectedEof.into()));
+    let got_b = read_i32(s)?;
+    if got_b < 0 || got_b as usize != b {
+        return Err(Fault::Protocol(format!(
+            "client returned {got_b} beads, expected {b}"
+        )));
     }
-    if !energy.is_finite() {
-        return Err(Fault::Protocol(format!("non-finite energy {energy}")));
+    let got_n = read_i32(s)?;
+    if got_n < 0 || got_n as usize != n {
+        return Err(Fault::Protocol(format!(
+            "client returned {got_n} atoms, expected {n}"
+        )));
     }
-    if forces.iter().any(|f| !f.is_finite()) {
-        return Err(Fault::Protocol("non-finite force".to_string()));
-    }
-    if virial.iter().any(|v| !v.is_finite()) {
-        return Err(Fault::Protocol("non-finite virial".to_string()));
-    }
-    let mut vir = [0.0; 9];
-    vir.copy_from_slice(&virial);
-    Ok((energy, forces, vir))
+    let energies = read_f64s(s, b)?;
+    let forces = read_f64s(s, b * n3)?;
+    let virials = read_f64s(s, b * 9)?;
+    discard_extra(s)?;
+    Ok((energies, forces, virials))
+}
+
+/// One chunk `(first, b)` on one client (K-8). Framing and I/O faults are at local bead 0;
+/// non-finite values at the lowest bad local bead, checked bead by bead.
+fn exchange_batch(
+    s: &mut Stream,
+    job: &Job,
+    first: usize,
+    b: usize,
+) -> Result<Vec<BeadResult>, (usize, Fault)> {
+    let (energies, forces, virials) = batch_round_trip(s, job, first, b).map_err(|f| (0, f))?;
+    let n3 = 3 * job.n_atoms;
+    (0..b)
+        .map(|local| {
+            let f = &forces[local * n3..(local + 1) * n3];
+            let v = &virials[local * 9..(local + 1) * 9];
+            check_finite(energies[local], f, v).map_err(|e| (local, e))?;
+            Ok((energies[local], f.to_vec(), virial_array(v)))
+        })
+        .collect()
 }
 
 impl Potential for SocketPotential {
-    /// Sends bead j (positions `[P, N, 3]`, bohr) to client j mod n_clients, beads in ascending
-    /// order per client, clients concurrently (K-4); cell as in K-3. Returns energies (Eh) and
-    /// forces (Eh/bohr) stored by bead index; `virial` is the client's for P = 1, else `None`
-    /// (K-6).
+    /// Sends the beads (positions `[P, N, 3]`, bohr) in work units: one bead per unit with the
+    /// i-PI protocol (K-4), consecutive chunks of `beads_per_batch` beads with the batched one
+    /// (K-8). Unit m goes to client m mod n_clients, units in ascending order per client, clients
+    /// concurrently; cell as in K-3. Returns energies (Eh) and forces (Eh/bohr) stored by bead
+    /// index; `virial` is the client's for P = 1, else `None` (K-6). P = 0 contacts no client.
     ///
     /// Errors: `ShapeMismatch` if `positions.n_atoms()` differs from N (P-1); `Unsupported` for
-    /// `subset = Some` (P-4); `Backend` for protocol failures, the lowest failing bead's (K-5).
+    /// `subset = Some` (P-4); `Backend` for protocol failures, the lowest failing bead's (K-5,
+    /// K-8).
     fn evaluate(
         &mut self,
         positions: &Beads,
@@ -413,80 +618,68 @@ impl Potential for SocketPotential {
             }
         }
         let cell_bytes: Vec<u8> = h.iter().chain(&hi).flat_map(|v| v.to_le_bytes()).collect();
-        let req = Request {
-            cell_bytes,
-            positions: positions.as_slice(),
-            n_atoms: n,
+        let (units, batch): (Vec<(usize, usize)>, bool) = match self.protocol {
+            Protocol::Ipi => ((0..p).map(|j| (j, 1)).collect(), false),
+            Protocol::Batch(c) => {
+                let c = c.unwrap_or(p).min(p).max(1);
+                (
+                    (0..p)
+                        .step_by(c)
+                        .map(|first| (first, c.min(p - first)))
+                        .collect(),
+                    true,
+                )
+            }
         };
-        let n_clients = self.clients.len();
-        let timeout = self.timeout;
-        // K-4: client k serves beads k, k + n_clients, … in ascending order; clients run
-        // concurrently; a client stops at its first failure.
-        let per_client: Vec<Vec<(usize, Result<BeadResult, String>)>> = thread::scope(|sc| {
-            let handles: Vec<_> = self
-                .clients
-                .iter_mut()
-                .enumerate()
-                .filter(|(k, _)| *k < p)
-                .map(|(k, client)| {
-                    let req = &req;
-                    sc.spawn(move || {
-                        let mut out = Vec::new();
-                        for j in (k..p).step_by(n_clients) {
-                            if client.broken {
-                                out.push((
-                                    j,
-                                    Err(format!("client {k} is unusable after an earlier failure")),
-                                ));
-                                break;
-                            }
-                            match exchange(&mut client.stream, req, j) {
-                                Ok(r) => out.push((j, Ok(r))),
-                                Err(f) => {
-                                    client.broken = true;
-                                    let msg = match f {
-                                        Fault::Io(e) => io_message(&e, timeout),
-                                        Fault::Protocol(m) => m,
-                                    };
-                                    out.push((j, Err(format!("client {k}: {msg}"))));
-                                    break;
-                                }
-                            }
-                        }
-                        out
-                    })
-                })
-                .collect();
-            handles
-                .into_iter()
-                .map(|h| match h.join() {
-                    Ok(v) => v,
-                    Err(e) => std::panic::resume_unwind(e),
-                })
-                .collect()
+        let stride = self.workers.len();
+        let job = Arc::new(Job {
+            cell_bytes,
+            positions: positions.as_slice().to_vec(),
+            n_atoms: n,
+            units,
+            stride,
+            batch,
         });
-        let mut results: Vec<Option<Result<BeadResult, String>>> = (0..p).map(|_| None).collect();
-        for (j, r) in per_client.into_iter().flatten() {
-            results[j] = Some(r);
+        let (reply, replies) = mpsc::channel();
+        for w in self.workers.iter().take(job.units.len()) {
+            // A stopped worker drops the command; its units are then reported below.
+            w.commands
+                .send(Command::Evaluate(Arc::clone(&job), reply.clone()))
+                .ok();
+        }
+        drop(reply);
+        let mut outcomes: Vec<Option<UnitOutcome>> = job.units.iter().map(|_| None).collect();
+        for (m, o) in replies.into_iter().flatten() {
+            outcomes[m] = Some(o);
         }
         let mut energies = Vec::with_capacity(p);
         let mut forces = Vec::with_capacity(p * n * 3);
         let mut virial = None;
-        // K-5: the error of the lowest failing bead.
-        for (j, r) in results.into_iter().enumerate() {
-            match r {
-                Some(Ok((e, f, w))) => {
-                    energies.push(e);
-                    forces.extend_from_slice(&f);
-                    if p == 1 {
-                        virial = Some([[w[0], w[1], w[2]], [w[3], w[4], w[5]], [w[6], w[7], w[8]]]);
+        // K-5, K-8: units cover consecutive beads in ascending order, so the first failing unit
+        // holds the lowest failing bead.
+        for (m, o) in outcomes.into_iter().enumerate() {
+            match o {
+                Some(Ok(beads)) => {
+                    for (e, f, w) in beads {
+                        energies.push(e);
+                        forces.extend_from_slice(&f);
+                        if p == 1 {
+                            virial =
+                                Some([[w[0], w[1], w[2]], [w[3], w[4], w[5]], [w[6], w[7], w[8]]]);
+                        }
                     }
                 }
-                Some(Err(m)) => return Err(PotentialError::Backend(format!("bead {j}: {m}"))),
-                // Unreachable: every bead is either served or after a failed one on its client,
-                // and a lower bead's failure has already returned.
+                Some(Err((j, msg))) => {
+                    return Err(PotentialError::Backend(format!("bead {j}: {msg}")));
+                }
+                // Every unit is either served or after a failed one on its client (whose lower
+                // failure has already returned), unless the client's worker thread stopped.
                 None => {
-                    return Err(PotentialError::Backend(format!("bead {j}: not evaluated")));
+                    let (first, _) = job.units[m];
+                    return Err(PotentialError::Backend(format!(
+                        "bead {first}: client {} did not answer (worker stopped)",
+                        m % stride
+                    )));
                 }
             }
         }
@@ -501,10 +694,14 @@ impl Potential for SocketPotential {
 }
 
 impl Drop for SocketPotential {
-    /// Sends `EXIT` to every client and removes the Unix socket file this potential created (K-6).
+    /// Stops every worker, which sends `EXIT` to its client, idle or not; joins them; removes
+    /// the Unix socket file this potential created (K-6).
     fn drop(&mut self) {
-        for c in &mut self.clients {
-            c.stream.write_all(&header("EXIT")).ok();
+        for w in &self.workers {
+            w.commands.send(Command::Exit).ok();
+        }
+        for w in self.workers.drain(..) {
+            w.handle.join().ok();
         }
         if let Some(path) = &self.socket_file {
             std::fs::remove_file(path).ok();

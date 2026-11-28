@@ -94,8 +94,9 @@ pub struct SystemConfig {
 pub enum PotentialConfig {
     /// `kind = "lj"`: ε in Eh, σ, cutoff and skin in bohr, shift flag (P-3).
     Lj(LjParams),
-    /// `kind = "socket"`: an i-PI protocol server (K-1) at `address` serving `n_clients ≥ 1`
-    /// clients, with `0 < timeout_s ≤ 1e9` seconds for accepting them and for every read and write.
+    /// `kind = "socket"`, `protocol = "ipi"` or omitted: an i-PI protocol server (K-1) at
+    /// `address` serving `n_clients ≥ 1` clients, with `0 < timeout_s ≤ 1e9` seconds for accepting
+    /// them and for every read and write.
     Socket {
         /// Where the server listens.
         address: Address,
@@ -214,7 +215,8 @@ impl Config {
 
     /// 64-bit FNV-1a over a canonical little-endian encoding of the parsed `[system]`,
     /// `[potential]` and `[sampling]` (atomic units), excluding `n_steps`, `symbols` (except for
-    /// kind = "mace") and the socket's `address`, `n_clients` and `timeout_s`; `[output]` is not
+    /// kind = "mace") and the socket's `address`, `n_clients`, `timeout_s`, `protocol` and
+    /// `beads_per_batch` (`Socket` and `SocketBatch` hash alike, MILESTONE_13); `[output]` is not
     /// covered (MILESTONE_4 "Restart determinism", MILESTONE_5 "Config hash"). For kind = "mace"
     /// it covers the model file's bytes (not its path), the device kind (not the index), dtype,
     /// threads, deterministic and the symbols (MILESTONE_6 "Config"), and min(c, P) for
@@ -259,10 +261,8 @@ impl Config {
                 u(po.skin.to_bits());
                 u(u64::from(po.shift));
             }
-            PotentialConfig::Socket { .. } => u(1),
-            PotentialConfig::SocketBatch { .. } => {
-                unimplemented!("M13a: config hash of PotentialConfig::SocketBatch")
-            }
+            // MILESTONE_13 decision 3: the protocol and the chunk size are outside the hash.
+            PotentialConfig::Socket { .. } | PotentialConfig::SocketBatch { .. } => u(1),
             #[cfg(feature = "torch")]
             PotentialConfig::Mace {
                 device,
@@ -608,6 +608,14 @@ impl RawPotential {
         ]
     }
 
+    /// The socket protocol keys (K-8) and whether each is present.
+    fn protocol_keys(&self) -> [(&'static str, bool); 2] {
+        [
+            ("protocol", self.protocol.is_some()),
+            ("beads_per_batch", self.beads_per_batch.is_some()),
+        ]
+    }
+
     /// The MACE keys and whether each is present.
     fn mace_keys(&self) -> [(&'static str, bool); 6] {
         [
@@ -812,6 +820,7 @@ impl RawConfig {
         let potential = match po.kind {
             RawKind::Lj => {
                 po.reject_keys("lj", &po.mace_keys())?;
+                po.reject_keys("lj", &po.protocol_keys())?;
                 if po.socket_keys().iter().any(|&(_, present)| present) {
                     return Err(CliError::Parse(
                         "potential: `address`, `n_clients` and `timeout_s` belong to kind = \"socket\""
@@ -847,8 +856,19 @@ impl RawConfig {
                 PotentialConfig::Lj(lj)
             }
             RawKind::Socket => {
-                if po.protocol.is_some() || po.beads_per_batch.is_some() {
-                    unimplemented!("M13a: potential.protocol / potential.beads_per_batch (K-8)");
+                let batch = match po.protocol.as_deref() {
+                    None | Some("ipi") => false,
+                    Some("batch") => true,
+                    Some(other) => {
+                        return Err(CliError::Parse(format!(
+                            "potential.protocol: expected \"ipi\" or \"batch\", got {other:?}"
+                        )));
+                    }
+                };
+                if !batch && po.beads_per_batch.is_some() {
+                    return Err(CliError::Parse(
+                        "potential: `beads_per_batch` needs protocol = \"batch\"".to_string(),
+                    ));
                 }
                 po.reject_keys("socket", &po.mace_keys())?;
                 if po.lj_keys().iter().any(|&(_, present)| present) {
@@ -864,13 +884,30 @@ impl RawConfig {
                 if timeout_s > 1e9 {
                     return Err(invalid("potential.timeout_s", timeout_s));
                 }
-                PotentialConfig::Socket {
-                    address,
-                    n_clients: at_least_one("potential.n_clients", n_clients)?,
-                    timeout_s,
+                let n_clients = at_least_one("potential.n_clients", n_clients)?;
+                if batch {
+                    PotentialConfig::SocketBatch {
+                        address,
+                        n_clients,
+                        timeout_s,
+                        beads_per_batch: po
+                            .beads_per_batch
+                            .map(|c| at_least_one("potential.beads_per_batch", c))
+                            .transpose()?,
+                    }
+                } else {
+                    PotentialConfig::Socket {
+                        address,
+                        n_clients,
+                        timeout_s,
+                    }
                 }
             }
-            RawKind::Mace => mace(&po, sy.symbols.as_deref())?,
+            RawKind::Mace => {
+                // Before `mace`, so builds without the feature `torch` name the foreign key too.
+                po.reject_keys("mace", &po.protocol_keys())?;
+                mace(&po, sy.symbols.as_deref())?
+            }
         };
 
         let temperature_kelvin = positive("sampling.temperature_kelvin", sa.temperature_kelvin)?;
