@@ -35,7 +35,6 @@ and conventions are in [`docs/SPEC.md`](docs/SPEC.md); the process is in
 | M11 Study | failure modes of the dynamics methods: tier 1 Morse OH, tier 2 gas-phase H₂O with MACE-OFF23 | tiers 1 and 2 done |
 | M12 Pre-release polish | PA-CMD `t_est_k` fix, per-segment correlations, `SIGINT`/`SIGTERM` checkpointing, `--overwrite`, orthorhombic `pimd-traj`, standalone `ipi_protocol.py`, Z = 1..118 | ready for R1 (on `milestone-12`) |
 
-Release gate R1 (after M4): on hold; not published.
 
 ## Build and test
 
