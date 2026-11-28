@@ -44,6 +44,7 @@ M1–M12 merged; Release Gate R1 tagged `v0.1.0` (2026-11-28). Relevant pieces:
   - `beads_per_batch` with `kind = "lj"`, `kind = "mace"`, or `kind = "socket"` + `protocol = "ipi"` (or omitted) → `CliError::Parse` naming `beads_per_batch`.
   - Unknown `protocol` value → `CliError::Parse` naming `protocol`.
   - `beads_per_batch = 0` → `CliError::InvalidValue { what: "potential.beads_per_batch", value: 0.0 }`.
+- **Pinned by M13a tests (`cc1b6cf`, Q46, confirmed 2026-11-28):** K-8 `Backend` messages name `bead <j>` and no other `bead <n>`; every `BATCHPOS` follows `STATUS`→`READY` and precedes `GETBATCH`; P = 0 contacts no client; `beads_per_batch()` returns configured `Some(c)` even when `c > P`; dropping the server consumed by `with_batch_protocol(Some(0))` still sends `EXIT` and removes the Unix socket file; `n_clients == 0` precedes bind for TCP too; `kind = "mace"` checks foreign `protocol`/`beads_per_batch` keys before the feature-`torch` error; `SocketBatch` validates socket fields and rejects LJ keys as `Socket` does; tests live on branch `milestone-13`.
 
 ## SPEC text to add (upon owner approval)
 
