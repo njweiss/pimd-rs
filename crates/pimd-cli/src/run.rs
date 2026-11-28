@@ -152,7 +152,7 @@ pub fn run_until(
     write_log(config, out_dir, start)?;
     // Equilibration records nothing, and an unequilibrated state is never checkpointed.
     for _ in 0..s.n_equil {
-        if stop.load(Ordering::Relaxed) {
+        if stop.load(Ordering::Acquire) {
             return Err(CliError::Io(std::io::Error::new(
                 std::io::ErrorKind::Interrupted,
                 "interrupted during equilibration",
@@ -487,7 +487,7 @@ impl Driver {
                 self.step
                     .is_multiple_of(dy.decorrelation_steps + dy.segment_steps)
             });
-            if boundary && stop.load(Ordering::Relaxed) {
+            if boundary && stop.load(Ordering::Acquire) {
                 break;
             }
             if let Some(dy) = &config.dynamics {

@@ -47,14 +47,17 @@ mod signals {
         fn signal(signum: i32, handler: usize) -> usize;
     }
 
-    /// Async-signal-safe: two atomic stores and `signal`. Restoring `SIG_DFL` lets a second
-    /// signal terminate the process even while it is blocked waiting for a socket client.
+    /// Async-signal-safe: atomic stores and `signal`. Restoring `SIG_DFL` for both signals lets
+    /// any second signal terminate the process even while it is blocked waiting for a socket
+    /// client. `Release` pairs with `Acquire` on `STOP` so `SIGNAL` is visible across threads.
     extern "C" fn on_signal(sig: i32) {
-        super::SIGNAL.store(sig, Ordering::Relaxed);
-        super::STOP.store(true, Ordering::Relaxed);
+        let _ = super::SIGNAL.compare_exchange(0, sig, Ordering::Relaxed, Ordering::Relaxed);
+        super::STOP.store(true, Ordering::Release);
         // SAFETY: `signal` is async-signal-safe; SIG_DFL is a valid disposition.
         unsafe {
-            signal(sig, SIG_DFL);
+            for s in [SIGINT, SIGTERM] {
+                signal(s, SIG_DFL);
+            }
         }
     }
 
@@ -91,6 +94,7 @@ fn main() -> ExitCode {
         };
         Ok(summary.n_steps)
     })();
+    let _ = STOP.load(Ordering::Acquire);
     let sig = SIGNAL.load(Ordering::Relaxed);
     match result {
         Ok(step) if sig != 0 => {
