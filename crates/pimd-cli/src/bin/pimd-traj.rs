@@ -1,12 +1,13 @@
-//! `pimd-traj <trajectory.xyz>... --out <file.extxyz> [--beads] [--box-angstrom L] [--every n]
-//! [--no-wrap] [--bond-angstrom 1.6]` (MILESTONE_9 M9b): converts `trajectory.xyz` files
+//! `pimd-traj <trajectory.xyz>... --out <file.extxyz> [--beads] [--box-angstrom L|Lx,Ly,Lz]
+//! [--every n] [--no-wrap] [--bond-angstrom 1.6]` (MILESTONE_9 M9b, MILESTONE_12): converts `trajectory.xyz` files
 //! (MILESTONE_5 "Trajectory output"), given in run order, to extended XYZ for OVITO, VMD and ASE.
 //!
 //! The files are streamed one frame at a time. Restart joining: a frame whose step is ≥ the next
 //! file's first step is dropped (the rest of that file is not read). Molecules and their
 //! make-whole offsets come from the first kept frame (QUESTIONS.md Q40 item 3); every frame then
 //! moves each atom's beads and centroid by its offset plus one lattice vector per molecule.
-//! All lengths are Å.
+//! The box is orthorhombic (C-1); minimum image, offsets and wrapping are per axis. All lengths
+//! are Å.
 
 #![allow(clippy::needless_range_loop)]
 
@@ -30,9 +31,10 @@ struct Args {
     /// Write all P·N beads (bead-major, with a `bead` column) instead of the N centroids.
     #[arg(long)]
     beads: bool,
-    /// Cubic box edge L in Å; enables `Lattice`/`pbc` and molecule wrapping.
+    /// Box edges in Å: `L` (cubic) or `Lx,Ly,Lz` (orthorhombic); enables `Lattice`/`pbc` and
+    /// molecule wrapping.
     #[arg(long = "box-angstrom")]
-    box_angstrom: Option<f64>,
+    box_angstrom: Option<String>,
     /// Keep every n-th frame.
     #[arg(long, default_value_t = 1)]
     every: usize,
@@ -170,12 +172,33 @@ fn min_image(d: f64, l: f64) -> f64 {
     x
 }
 
+/// `--box-angstrom`: one positive finite length `L` (→ [L, L, L]) or three comma-separated ones.
+fn parse_box(s: &str) -> Result<[f64; 3], String> {
+    let bad =
+        || format!("--box-angstrom must be L or Lx,Ly,Lz with positive finite lengths, got {s:?}");
+    let v = s
+        .split(',')
+        .map(|t| {
+            t.trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|x| x.is_finite() && *x > 0.0)
+        })
+        .collect::<Option<Vec<f64>>>()
+        .ok_or_else(bad)?;
+    match v[..] {
+        [l] => Ok([l, l, l]),
+        [x, y, z] => Ok([x, y, z]),
+        _ => Err(bad()),
+    }
+}
+
 /// Molecules and make-whole offsets from one frame's centroids `c` (Q40 item 3): connected
 /// components with edges at C-2 distance strictly below `bond`, walked breadth-first (FIFO) from
 /// each lowest-index unvisited atom, bonded neighbours in ascending index; atom j reached from i
-/// gets offset n_i + k·L, k = −floor((c_j − c_i)/L + 1/2). Returns (root atom per atom, offset
-/// per atom), Å.
-fn molecules(c: &[[f64; 3]], l: f64, bond: f64) -> (Vec<usize>, Vec<[f64; 3]>) {
+/// gets offset n_i + k_d·L_d per axis d, k_d = −floor((c_j − c_i)_d/L_d + 1/2). Returns (root
+/// atom per atom, offset per atom), Å.
+fn molecules(c: &[[f64; 3]], l: [f64; 3], bond: f64) -> (Vec<usize>, Vec<[f64; 3]>) {
     let n = c.len();
     let mut root = vec![usize::MAX; n];
     let mut off = vec![[0.0; 3]; n];
@@ -192,11 +215,11 @@ fn molecules(c: &[[f64; 3]], l: f64, bond: f64) -> (Vec<usize>, Vec<[f64; 3]>) {
                     continue;
                 }
                 let d = [0, 1, 2].map(|k| c[j][k] - c[i][k]);
-                let r2: f64 = d.iter().map(|&x| min_image(x, l).powi(2)).sum();
+                let r2: f64 = (0..3).map(|k| min_image(d[k], l[k]).powi(2)).sum();
                 if r2.sqrt() < bond {
                     root[j] = s;
                     for k in 0..3 {
-                        off[j][k] = off[i][k] - (d[k] / l + 0.5).floor() * l;
+                        off[j][k] = off[i][k] - (d[k] / l[k] + 0.5).floor() * l[k];
                     }
                     queue.push_back(j);
                 }
@@ -261,13 +284,7 @@ fn convert(a: &Args) -> Result<(), String> {
     if a.every == 0 {
         return Err("--every must be at least 1".into());
     }
-    if let Some(l) = a.box_angstrom
-        && !(l.is_finite() && l > 0.0)
-    {
-        return Err(format!(
-            "--box-angstrom must be positive and finite, got {l}"
-        ));
-    }
+    let lengths = a.box_angstrom.as_deref().map(parse_box).transpose()?;
     if !(a.bond_angstrom.is_finite() && a.bond_angstrom > 0.0) {
         return Err(format!(
             "--bond-angstrom must be positive and finite, got {}",
@@ -288,7 +305,7 @@ fn convert(a: &Args) -> Result<(), String> {
         ));
     }
     let file = File::create(&a.out).map_err(|e| format!("{}: {e}", a.out.display()))?;
-    let result = write_all(a, BufWriter::new(file));
+    let result = write_all(a, lengths, BufWriter::new(file));
     if result.is_err() {
         let _ = std::fs::remove_file(&a.out);
     }
@@ -296,8 +313,8 @@ fn convert(a: &Args) -> Result<(), String> {
 }
 
 /// Streams the inputs into `w` (restart joining, `--every`, wrapping).
-fn write_all(a: &Args, mut w: BufWriter<File>) -> Result<(), String> {
-    let wrap_box = a.box_angstrom.filter(|_| !a.no_wrap);
+fn write_all(a: &Args, lengths: Option<[f64; 3]>, mut w: BufWriter<File>) -> Result<(), String> {
+    let wrap_box = lengths.filter(|_| !a.no_wrap);
     let out_err = |e: std::io::Error| format!("{}: {e}", a.out.display());
 
     let mut frame = Frame {
@@ -377,7 +394,7 @@ fn write_all(a: &Args, mut w: BufWriter<File>) -> Result<(), String> {
             }
             if index.is_multiple_of(a.every) {
                 write_frame(
-                    &mut w, a, wrap_box, &frame, &mut mols, &mut cent, &mut shift,
+                    &mut w, a, lengths, wrap_box, &frame, &mut mols, &mut cent, &mut shift,
                 )
                 .map_err(out_err)?;
             }
@@ -388,13 +405,14 @@ fn write_all(a: &Args, mut w: BufWriter<File>) -> Result<(), String> {
 }
 
 /// Writes one kept frame: centroids (or all beads), each atom moved by its make-whole offset plus
-/// its molecule's wrap shift −floor(c/L)·L, c the offset centroid of the molecule's root (Q40
-/// items 1–3). `mols` is filled from the first kept frame.
+/// its molecule's wrap shift −floor(c_d/L_d)·L_d per axis, c the offset centroid of the
+/// molecule's root (Q40 items 1–3). `mols` is filled from the first kept frame.
 #[allow(clippy::too_many_arguments)]
 fn write_frame(
     w: &mut impl Write,
     a: &Args,
-    wrap_box: Option<f64>,
+    lengths: Option<[f64; 3]>,
+    wrap_box: Option<[f64; 3]>,
     f: &Frame,
     mols: &mut Option<(Vec<usize>, Vec<[f64; 3]>)>,
     cent: &mut Vec<[f64; 3]>,
@@ -417,7 +435,7 @@ fn write_frame(
             let (root, off) = mols.get_or_insert_with(|| molecules(cent, l, a.bond_angstrom));
             for i in 0..n {
                 let r = root[i];
-                let wrap = [0, 1, 2].map(|k| -((cent[r][k] + off[r][k]) / l).floor() * l);
+                let wrap = [0, 1, 2].map(|k| -((cent[r][k] + off[r][k]) / l[k]).floor() * l[k]);
                 shift.push([0, 1, 2].map(|k| off[i][k] + wrap[k]));
             }
         }
@@ -426,8 +444,8 @@ fn write_frame(
 
     writeln!(w, "{}", if a.beads { p * n } else { n })?;
     write!(w, "step={}", f.step)?;
-    if let Some(l) = a.box_angstrom {
-        write!(w, " Lattice=\"{l} 0 0 0 {l} 0 0 0 {l}\" pbc=\"T T T\"")?;
+    if let Some([lx, ly, lz]) = lengths {
+        write!(w, " Lattice=\"{lx} 0 0 0 {ly} 0 0 0 {lz}\" pbc=\"T T T\"")?;
     }
     if a.beads {
         writeln!(w, " Properties=species:S:1:pos:R:3:bead:I:1")?;
