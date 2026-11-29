@@ -128,6 +128,16 @@ pub enum PotentialConfig {
 
 ## M13b: batched MACE client & generic ASE client
 
+### Clarifications (M13b, Q47, confirmed 2026-11-29)
+
+- **`serve_batch(sock, model)` (`ipi_protocol.py`, K-8):** One `model.compute_batch(pos, h)` call per `BATCHPOS`, where `pos` is a float64 numpy array `[b, N, 3]` (bohr) and `h` is `[3, 3]` float64 (row-major, zeros in gas phase), returning `(energies [b] Eh, forces [b, N, 3] Eh/bohr, virials [b, 3, 3] Eh)`; sent as `BATCHREADY` with extra-string length 0. State machine matches `serve` (`STATUS` → `NEEDINIT` until `INIT`, `HAVEDATA` while a result is held, `READY` otherwise; `EXIT` or EOF returns 0; unexpected headers including K-2 `POSDATA`/`GETFORCE` exit non-zero).
+- **`ase_client.py` (`K-9`):**
+  - Virial is always zeros (matching K-7).
+  - `--factory path.py:func` calls `func()` with no arguments; an object with `get_potential_energy` is treated as an ASE `Calculator` (looped bead-by-bead under `--batch`), any other callable is a batch callable `fn(list[Atoms]) -> (energies [b] eV, forces [b, N, 3] eV/Å)` (called with `[atoms]` in single-bead mode and with the full chunk list in `--batch` mode).
+  - `ase.Atoms` construction: symbols in config order, positions `q * BOHR_IN_ANGSTROM`; gas phase (`h = 0`) uses zero cell and `pbc = False`; orthorhombic `h` uses `diag(L) * BOHR_IN_ANGSTROM` and `pbc = True`.
+  - Bad command lines (both/neither of `--calculator`/`--factory`, malformed spec/JSON/config) exit non-zero and serve nothing. Static check also verifies `.serve`, `.serve_batch`, and no `from ase import ... units`.
+- **Test runner (`scripts/check.sh` & `PIMD_REF_PYTHON`):** New `pimd-socket` script tests honor optional `PIMD_REF_PYTHON` (falling back to `.pixi/envs/ref/bin/python` then `pixi run -e ref python`). Phase B wires `--test mace_client_batch_cueq` and `--test long_mace_client_batch` into `scripts/check.sh` (`CHECK_CUEQ=1` / `CHECK_LONG=1 CHECK_TORCH=1` steps). MACE batch tolerances reuse the M10a bounds pending Linux/CUDA verification.
+
 ### In scope (M13b)
 
 | ID | What |
