@@ -59,7 +59,10 @@ def config_symbols(path):
     if not isinstance(system, dict):
         sys.exit(f"ase_client: {path}: no [system] table")
     if "symbols" in system:
-        return [str(s) for s in system["symbols"]]
+        symbols = system["symbols"]
+        if not isinstance(symbols, list) or not symbols:
+            sys.exit(f"ase_client: {path}: [system].symbols must be a non-empty list")
+        return [str(s) for s in symbols]
     if "positions_xyz" not in system:
         sys.exit(f"ase_client: {path}: [system] has neither `symbols` nor `positions_xyz`")
     xyz = system["positions_xyz"]
@@ -73,7 +76,7 @@ def config_symbols(path):
         symbols = [lines[2 + i].split()[0] for i in range(n)]
     except (IndexError, ValueError):
         sys.exit(f"ase_client: {xyz}: not an xyz file (count line, comment line, then one atom per line)")
-    if n == 0:
+    if n <= 0:
         sys.exit(f"ase_client: {xyz}: no atoms")
     return symbols
 
@@ -126,7 +129,7 @@ def object_from_factory(spec):
 
 
 class AseClient:
-    def __init__(self, symbols, obj):
+    def __init__(self, symbols, obj, source="model"):
         import ase
         import numpy as np
 
@@ -142,7 +145,7 @@ class AseClient:
         elif callable(obj):
             self.calculator, self.batch_fn = None, obj
         else:
-            sys.exit(f"ase_client: the factory returned {type(obj).__name__}, neither an ASE "
+            sys.exit(f"ase_client: {source} produced {type(obj).__name__}, neither an ASE "
                      "Calculator nor a batch callable")
 
     def cell(self, h):
@@ -212,9 +215,11 @@ def main():
     symbols = config_symbols(a.config)
     if a.calculator is not None:
         obj = calculator_from_class(a.calculator, a.kwargs)
+        source = "--calculator"
     else:
         obj = object_from_factory(a.factory)
-    client = AseClient(symbols, obj)
+        source = "--factory"
+    client = AseClient(symbols, obj, source=source)
     sock = ipi_protocol.connect(a.address, a.patience)
     try:
         if a.batch:

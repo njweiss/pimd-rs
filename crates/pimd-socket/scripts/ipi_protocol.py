@@ -151,9 +151,9 @@ def serve_batch(sock, model):
             if result is None:
                 sys.exit("ipi_protocol: GETBATCH without BATCHPOS")
             energies, forces, virials = (np.ascontiguousarray(v, dtype="<f8") for v in result)
-            b = energies.shape[0]
+            b = energies.shape[0] if energies.ndim == 1 else 0
             n = forces.shape[1] if forces.ndim == 3 else 0
-            if energies.shape != (b,) or forces.shape != (b, n, 3) or virials.shape != (b, 3, 3):
+            if energies.ndim != 1 or b < 1 or forces.shape != (b, n, 3) or virials.shape != (b, 3, 3):
                 sys.exit(f"ipi_protocol: compute_batch returned energies {energies.shape}, "
                          f"forces {forces.shape}, virials {virials.shape}")
             sock.sendall(
