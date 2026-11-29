@@ -90,7 +90,7 @@ if [ "${CHECK_LONG:-0}" = "1" ]; then
     # MILESTONE_10 test 7: the MACE socket client on the M8b box (skips without the model file).
     pixi run -e ml env LIBTORCH_USE_PYTORCH=1 RAYON_NUM_THREADS=4 \
       cargo test -p pimd-cli --release --features torch,long-validation --test long_water_mace_ipi \
-      --test long_mace_client
+      --test long_mace_client --test long_mace_client_batch
   fi
 
   if [ -f validation/verify_reference_data.py ]; then
@@ -104,10 +104,11 @@ if [ "${CHECK_CUEQ:-0}" = "1" ] && [ "${CHECK_TORCH:-0}" != "1" ]; then
   # steps above already ran them with CHECK_CUEQ and CUEQ_PYTHON set.
   step "cueq MACE client (pixi ml env, CUEQ_PYTHON=$CUEQ_PYTHON)"
   pixi run -e ml env LIBTORCH_USE_PYTORCH=1 \
-    cargo test -p pimd-cli --features torch --test mace_client_cueq
+    cargo test -p pimd-cli --features torch --test mace_client_cueq --test mace_client_batch_cueq
   if [ "${CHECK_LONG:-0}" = "1" ]; then
     pixi run -e ml env LIBTORCH_USE_PYTORCH=1 RAYON_NUM_THREADS=4 \
-      cargo test -p pimd-cli --release --features torch,long-validation --test long_mace_client
+      cargo test -p pimd-cli --release --features torch,long-validation --test long_mace_client \
+      --test long_mace_client_batch
   fi
 fi
 

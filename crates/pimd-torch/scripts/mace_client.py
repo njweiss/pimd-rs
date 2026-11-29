@@ -2,7 +2,7 @@
 
     pixi run -e ml python crates/pimd-torch/scripts/mace_client.py MODEL --config CONFIG.toml \
         --address unix:/path [--backend e3nn|cueq] [--dtype float64|float32] [--device cpu|cuda] \
-        [--patience 120]
+        [--patience 120] [--batch]
     # cueq: the same command with .venv-cueq/bin/python in place of python
 
 MODEL is a MACE model file as MACE writes it (a pickled torch.nn.Module), not a TorchScript
@@ -16,7 +16,9 @@ calls): edges as the in-process adapter builds them (SPEC P-6, float64, bohr), M
 energy in the model dtype cast to float64 plus Σ E0 summed in float64 from the model's
 `atomic_energies_fn` (as the v2 export), forces from autograd, units converted with the U-2
 constants below. The protocol loop is `serve` of crates/pimd-socket/scripts/ipi_protocol.py
-(imported by path). Bad input (an unknown element, a non-orthorhombic cell, r_max ≥ L_min/2, a
+(imported by path). With `--batch` the loop is `serve_batch` (SPEC K-8, `protocol = "batch"`): the
+b beads of each BATCHPOS are one batched MACE graph (bead m holds atoms mN … mN+N−1, each bead's
+edges built as above), with the same Σ E0 per bead, units and error rules. Bad input (an unknown element, a non-orthorhombic cell, r_max ≥ L_min/2, a
 wrong atom count) exits non-zero; the engine then sees a closed connection or no client
 (`Backend`, K-5).
 """
@@ -109,26 +111,25 @@ class MaceClient:
         self.batch = torch.zeros(self.n, dtype=torch.int64, device=dev)
         self.ptr = torch.tensor([0, self.n], dtype=torch.int64, device=dev)
         self.cell = torch.zeros(3, 3, dtype=self.dtype, device=dev)
+        self.batch_constants = {}
 
-    def compute(self, pos, h):
-        """One bead: positions `[N, 3]` and cell h (bohr) -> energy (Eh), forces `[N, 3]` (Eh/bohr),
-        virial (zeros, K-6)."""
+    def cell_lengths(self, h):
+        """Box lengths (bohr) of an orthorhombic h, or None for the gas phase (h all zeros)."""
         import numpy as np
 
-        torch = self.torch
-        if pos.shape[0] != self.n:
-            sys.exit(f"mace_client: {pos.shape[0]} atoms sent, the config has {self.n}")
         if np.all(h == 0.0):
-            lengths = None
-        elif np.all(h - np.diag(np.diag(h)) == 0.0) and np.all(np.diag(h) > 0.0):
+            return None
+        if np.all(h - np.diag(np.diag(h)) == 0.0) and np.all(np.diag(h) > 0.0):
             lengths = np.diag(h).copy()
             if self.r_max >= 0.5 * lengths.min():
                 sys.exit(f"mace_client: r_max {self.r_max} bohr >= L_min/2 = {0.5 * lengths.min()} bohr")
-        else:
-            sys.exit(f"mace_client: an orthorhombic cell (diagonal h) or zeros is required, got {h.tolist()}")
+            return lengths
+        sys.exit(f"mace_client: an orthorhombic cell (diagonal h) or zeros is required, got {h.tolist()}")
 
-        # Edges as P-6 (adapter's Edges::build): float64, bohr; shifts in Å.
-        q = torch.tensor(pos, dtype=torch.float64, device=self.device)
+    def edges(self, q, lengths):
+        """P-6 edges of one bead with positions `q` `[N, 3]` (float64, bohr): senders i, receivers
+        j, unit shifts and shifts (Å), float64."""
+        torch = self.torch
         d = q[None, :, :] - q[:, None, :]  # d[i, j] = q_j - q_i
         if lengths is None:
             v = d
@@ -144,6 +145,38 @@ class MaceClient:
         else:
             unit = torch.round((v - d)[i, j] / L)
             shifts = unit * L * BOHR_IN_ANGSTROM
+        return i, j, unit, shifts
+
+    def constants(self, b):
+        """node_attrs `[b·N, S]`, batch `[b·N]`, ptr `[b + 1]` and the (unread) cell `[3b, 3]` for
+        a graph of b beads; the last two bead counts are kept (a full chunk and the remainder)."""
+        c = self.batch_constants.get(b)
+        if c is None:
+            torch, dev = self.torch, self.device
+            c = (
+                self.node_attrs.repeat(b, 1),
+                torch.arange(b, dtype=torch.int64, device=dev).repeat_interleave(self.n),
+                torch.arange(b + 1, dtype=torch.int64, device=dev) * self.n,
+                torch.zeros(3 * b, 3, dtype=self.dtype, device=dev),
+            )
+            if len(self.batch_constants) >= 2:
+                del self.batch_constants[next(iter(self.batch_constants))]
+            self.batch_constants[b] = c
+        return c
+
+    def compute(self, pos, h):
+        """One bead: positions `[N, 3]` and cell h (bohr) -> energy (Eh), forces `[N, 3]` (Eh/bohr),
+        virial (zeros, K-6)."""
+        import numpy as np
+
+        torch = self.torch
+        if pos.shape[0] != self.n:
+            sys.exit(f"mace_client: {pos.shape[0]} atoms sent, the config has {self.n}")
+        lengths = self.cell_lengths(h)
+
+        # Edges as P-6 (adapter's Edges::build): float64, bohr; shifts in Å.
+        q = torch.tensor(pos, dtype=torch.float64, device=self.device)
+        i, j, unit, shifts = self.edges(q, lengths)
 
         data = {
             "positions": (q * BOHR_IN_ANGSTROM).to(self.dtype),
@@ -161,6 +194,45 @@ class MaceClient:
         energy = e_int / HARTREE_IN_EV + self.e0_sum
         return energy, forces * BOHR_IN_ANGSTROM / HARTREE_IN_EV, np.zeros((3, 3))
 
+    def compute_batch(self, pos, h):
+        """b beads as one batched graph (K-8): positions `[b, N, 3]` and cell h (bohr) -> energies
+        `[b]` (Eh), forces `[b, N, 3]` (Eh/bohr), virials (zeros `[b, 3, 3]`, K-6)."""
+        import numpy as np
+
+        torch = self.torch
+        if pos.ndim != 3 or pos.shape[0] < 1 or pos.shape[2] != 3:
+            sys.exit(f"mace_client: positions of shape {pos.shape}, expected [b, N, 3]")
+        if pos.shape[1] != self.n:
+            sys.exit(f"mace_client: {pos.shape[1]} atoms sent, the config has {self.n}")
+        lengths = self.cell_lengths(h)
+        b, n = pos.shape[0], self.n
+
+        # Each bead's edges as `compute`, atoms of bead m numbered mN … mN+N−1, beads in order.
+        q = torch.tensor(pos.reshape(b * n, 3), dtype=torch.float64, device=self.device)
+        senders, receivers, units, shifts = [], [], [], []
+        for m in range(b):
+            i, j, unit, shift = self.edges(q[m * n:(m + 1) * n], lengths)
+            senders.append(i + m * n)
+            receivers.append(j + m * n)
+            units.append(unit)
+            shifts.append(shift)
+        node_attrs, batch, ptr, cell = self.constants(b)
+        data = {
+            "positions": (q * BOHR_IN_ANGSTROM).to(self.dtype),
+            "node_attrs": node_attrs,
+            "edge_index": torch.stack([torch.cat(senders), torch.cat(receivers)]),
+            "shifts": torch.cat(shifts).to(self.dtype),
+            "unit_shifts": torch.cat(units).to(self.dtype),
+            "cell": cell,
+            "batch": batch,
+            "ptr": ptr,
+        }
+        out = self.model(data, training=False, compute_force=True, compute_virials=False)
+        e_int = out["interaction_energy"].detach().to(torch.float64).cpu().numpy().reshape(b)
+        forces = out["forces"].detach().to(torch.float64).cpu().numpy().reshape(b, n, 3)
+        energies = e_int / HARTREE_IN_EV + self.e0_sum
+        return energies, forces * BOHR_IN_ANGSTROM / HARTREE_IN_EV, np.zeros((b, 3, 3))
+
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -173,8 +245,6 @@ def main():
     ap.add_argument("--patience", type=float, default=120.0, help="seconds to retry connecting")
     ap.add_argument("--batch", action="store_true", help="batched socket protocol (K-8)")
     a = ap.parse_args()
-    if a.batch:
-        raise NotImplementedError("mace_client --batch")
     # Importing the protocol module pins OMP/BLAS threads to 1 before torch is imported.
     spec = importlib.util.spec_from_file_location("ipi_protocol", IPI)
     ipi_protocol = importlib.util.module_from_spec(spec)
@@ -182,6 +252,8 @@ def main():
     client = MaceClient(a)
     sock = ipi_protocol.connect(a.address, a.patience)
     try:
+        if a.batch:
+            return ipi_protocol.serve_batch(sock, client)
         return ipi_protocol.serve(sock, client)
     finally:
         sock.close()
