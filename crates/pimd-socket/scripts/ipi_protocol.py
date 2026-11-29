@@ -115,3 +115,8 @@ def serve(sock, model):
             return 0
         else:
             sys.exit(f"ipi_protocol: unexpected header {msg!r}")
+
+
+def serve_batch(sock, model):
+    """Answers a batched (K-8) server on `sock` with `model.compute_batch` until EXIT or EOF."""
+    raise NotImplementedError("serve_batch")

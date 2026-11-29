@@ -171,7 +171,10 @@ def main():
     ap.add_argument("--dtype", choices=["float64", "float32"], default="float64")
     ap.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     ap.add_argument("--patience", type=float, default=120.0, help="seconds to retry connecting")
+    ap.add_argument("--batch", action="store_true", help="batched socket protocol (K-8)")
     a = ap.parse_args()
+    if a.batch:
+        raise NotImplementedError("mace_client --batch")
     # Importing the protocol module pins OMP/BLAS threads to 1 before torch is imported.
     spec = importlib.util.spec_from_file_location("ipi_protocol", IPI)
     ipi_protocol = importlib.util.module_from_spec(spec)
