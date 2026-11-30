@@ -6,7 +6,7 @@ Authoritative. Rules carry IDs (e.g. `RP-3`); briefs, tests and reviews cite the
 
 A validated, open-source path-integral MD (PIMD/RPMD) engine in Rust with a model-agnostic potential interface, used for ML-PIMD and ML-RPMD studies (M6c, M8b, M11). Correctness is demonstrated against analytic results and reference codes (LAMMPS, OpenMM, i-PI).
 
-Non-goals: training MLIPs, a general-purpose MD package, electrostatics (Ewald/PME), holonomic constraints, GUI/workflow tooling, Python bindings (deferred until an analysis need appears).
+Non-goals: training MLIPs, a general-purpose MD package, electrostatics (Ewald/PME), holonomic constraints, GUI/workflow tooling, Python bindings, distributing model weights or exports (the engine reads a user-downloaded model file; owner licence decision, 2026-11-01).
 
 ## 1. Units and constants
 
@@ -19,7 +19,12 @@ Non-goals: training MLIPs, a general-purpose MD package, electrostatics (Ewald/P
 
 - **D-1** f64 everywhere in the core. Casting to f32 happens only inside model adapters.
 - **D-2** All randomness comes from `pimd_core::Rng`: ChaCha8 (`rand_chacha`) seeded from a `u64`; standard normals from `rand_distr::StandardNormal`. Draw order is part of the contract (see T-1); it is reproducible for fixed dependency versions (pinned by `Cargo.lock`).
-- **D-3** For a fixed seed and config, results are bitwise identical across runs and across thread counts. Parallel code computes per-atom (or fixed-size-chunk) partial results and combines them in a fixed order. Forbidden: float reductions whose order depends on scheduling, `HashMap`/`HashSet` iteration that can affect numbers, wall-clock or address-dependent behaviour. The guarantee is per configuration and per machine: alternative algorithms selected by configuration (e.g. the FFT normal-mode transform, M4) are bitwise reproducible within that setting but agree with each other only to a stated tolerance, and bitwise equality across different CPUs is not promised. With an external force provider (socket backend, K-rules) the guarantees hold only if every client is deterministic and keeps no state between calls (Q18). With the in-process torch backend (P-6) the guarantees hold only where the model evaluation is bitwise reproducible: for a fixed model file, device, dtype, libtorch intra-op thread count (`potential.threads`) and libtorch build. The adapter disables the TorchScript profiling executor, so every call, including the first one after a restart, runs the same graph. On CPU, results for a fixed thread count are bitwise reproducible, including restart. On CUDA they are bitwise reproducible only with `potential.deterministic = true` (the default), which enables libtorch's deterministic algorithms; with `false`, CUDA results, including restart, agree only to stated tolerances. Results at different libtorch thread counts, CPU vs CUDA, float32 vs float64, and batched vs per-bead evaluation agree only to stated tolerances. Results for different chunk sizes (`potential.beads_per_graph`) agree only to stated tolerances; the chunk size is part of the config hash. With the MACE socket client (K-7), evaluations on CUDA are not bitwise reproducible with either backend; such runs agree with each other and with the in-process adapter only to stated tolerances.
+- **D-3** For a fixed seed and config, results are bitwise identical across runs and across thread counts. Parallel code computes per-atom (or fixed-size-chunk) partial results and combines them in a fixed order. Forbidden: float reductions whose order depends on scheduling, `HashMap`/`HashSet` iteration that can affect numbers, wall-clock or address-dependent behaviour.
+  - Scope: the guarantee is per configuration and per machine. Alternative algorithms selected by configuration (e.g. the FFT normal-mode transform, M4) are bitwise reproducible within that setting but agree with each other only to a stated tolerance; bitwise equality across different CPUs is not promised.
+  - Socket backend (K-rules): the guarantees hold only if every client is deterministic and keeps no state between calls (Q18).
+  - In-process torch backend (P-6): the guarantees hold only where the model evaluation is bitwise reproducible, i.e. for a fixed model file, device, dtype, libtorch intra-op thread count (`potential.threads`) and libtorch build. The adapter disables the TorchScript profiling executor, so every call, including the first one after a restart, runs the same graph. On CPU, results for a fixed thread count are bitwise reproducible, including restart. On CUDA they are bitwise reproducible only with `potential.deterministic = true` (the default), which enables libtorch's deterministic algorithms; with `false`, CUDA results, including restart, agree only to stated tolerances.
+  - Torch settings: results at different libtorch thread counts, CPU vs CUDA, float32 vs float64, and batched vs per-bead evaluation agree only to stated tolerances. Results for different chunk sizes (`potential.beads_per_graph`) agree only to stated tolerances; the chunk size is part of the config hash.
+  - MACE socket client (K-7): evaluations on CUDA are not bitwise reproducible with either backend; such runs agree with each other and with the in-process adapter only to stated tolerances.
 - **D-4** Every stochastic step documents its draw order.
 
 ## 3. Data layout and sign conventions
@@ -149,7 +154,7 @@ Ring-polymer dynamics for Kubo-transformed time-correlation functions of the cen
 | M2 | Ring-polymer sampling: free propagator, BAOAB + PILE-L, estimators, `DoubleWell` | A/B/C |
 | M3 | Classical core: LJ, neighbor lists, velocity Verlet, rayon, RDF, pressure, vs LAMMPS | A/B/C |
 | M4 | Quantum liquid: config + run driver, checkpoint/restart, LJ neon PIMD vs i-PI, README plots, perf table | A/B/C |
-| **R1** | **Release gate: owner decides whether to publish** | |
+| **R1** | **Release gate: held after M4; passed with M12 (GitHub release `v0.1.0`, 2026-11-28)** | |
 | M5 | i-PI-protocol socket backend; bridge validation (LJ served from Python); GFN2-xTB; engine vs i-PI on xTB | A/B/C |
 | M6 | In-process torch backend (spike first), MACE-OFF23 adapter, gas-phase ML-RPMD study | engine: A/B/C; study: experiment log |
 | M7 | Dynamics: M7a RPMD and TRPMD (T-4, Y-1 … Y-5), centroid time-correlation functions; M7b PA-CMD (Y-6, Y-7) | A/B/C |
@@ -159,13 +164,4 @@ Ring-polymer dynamics for Kubo-transformed time-correlation functions of the cen
 | M11 | Study of dynamics failure modes: tier 1 Morse OH (exact reference), tier 2 gas-phase H₂O with MACE-OFF23 | experiment log; no engine change |
 | M12 | Pre-release polish: PA-CMD `t_est_k` fix, per-segment correlations, `SIGINT`/`SIGTERM` checkpointing, `--overwrite`, orthorhombic `pimd-traj`, standalone `ipi_protocol.py`, Z = 1..118; R1 (`v0.1.0`) | A/B/C |
 | M13 | M13a persistent socket workers & batched socket protocol (K-8); M13b batched MACE client & generic ASE client (K-9) | A/B/C |
-
-Notes for later milestones:
-
-- Para-H₂ with Silvera-Goldman was left optional and has not been done; it needs parameters cross-verified from at least two independent sources.
-- MACE-OFF23 weights are not shipped; the repo only interfaces with a user-downloaded file. The owner confirmed the licence (2026-11-01): the README may cite the model while weights and exports stay out of the repository.
-- M7 validation as done: harmonic Kubo-transformed autocorrelation (exact); P = 1 equals classical; 1D double well and liquid neon vs i-PI (RPMD, TRPMD, PA-CMD). The literature para-H₂ rung was not done.
-
-## 12. Open questions
-
-None here. Reference-code versions are pinned in `pixi.lock`; open items are tracked in `docs/QUESTIONS.md`.
+| M14 | Collective-variable restraints, umbrella sampling, per-atom `K_vir` | A/B/C |

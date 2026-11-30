@@ -421,3 +421,38 @@ per-bead check against the in-process adapter is test 7 itself (`long_mace_clien
 box). E_prim and E_vir agree to the same size (5.0e-6 Eh at step 1). The trajectories are not
 bitwise equal (D-3: float32 kernels and summation order differ), so the difference grows slowly
 with the step.
+
+## M13b measurement (2026-11-30; `spikes/m10/m13b_batch.sh`, commit 0af47f5; `spikes/m10/out/m13b/`)
+
+MILESTONE_13 required test 4: the M10a measurement with the batched protocol (K-8). Same machine,
+model, client flags (`--backend cueq --dtype float32 --device cuda`, `.venv-cueq/`) and M8b pilot
+configs `p32_n40` / `p32_n200`, with `[potential]` replaced by `kind = "socket"`, `n_clients = K`
+and, for the batched runs, `protocol = "batch"`, `beads_per_batch = c` and `mace_client.py --batch`.
+The engine is the default release build (no `torch` feature). Client host RAM is each client's peak
+RSS (GNU `time`), summed; GPU memory is the peak of `nvidia-smi` sampled every 0.5 s, including the
+baseline in use at the start. Runs in the order below, one GPU job at a time.
+
+| run | start: load, GPU used | n40 wall s | n200 wall s | ms per step | client RAM (sum) | GPU peak |
+|---|---|---|---|---|---|---|
+| K = 1, batch, c = 16 | 0.04, 552 MiB | 31.83 | 122.22 | 564.9 | 2.60 GB | 7 896 MiB |
+| K = 4, i-PI (control) | 0.56, 127 MiB | 34.58 | 107.35 | 454.8 | 10.38 GB (4 × 2.60) | 1 836 MiB |
+| K = 1, batch, c = 8 | 0.03, 153 MiB | 26.95 | 80.13 | **332.4** | **2.60 GB** | 3 228 MiB |
+
+- **c = 8 meets the brief:** 332.4 ms per step, inside the expected 300–340 ms; 1.37× faster than
+  the same-session K = 4 control and 5.7× faster than the engine in-process (1 906 ms, Q1). One
+  batched client holds a quarter of the control's host RAM (2.60 against 10.38 GB), as expected.
+- **c = 16 is slower than the control.** The client reached 7.9 GB on the 8 GB card (≈ 7.3 GB of
+  its own above the 552 MiB baseline). That is consistent with the WSL2 behaviour noted in M8 (an
+  oversized graph spills into shared system memory and slows down instead of failing), but the spill
+  itself was not observed directly.
+- **Memory against the spike's estimate.** The spike's Q3 put the c = 16 cueq graph at 3.7 GB (graph
+  memory only, in Python). The client process measured here takes ≈ 3.1 GB at c = 8 and ≈ 7.3 GB at
+  c = 16 above the baseline, about twice the graph estimate, so the spike's figure does not size a
+  chunk for the client.
+- **The control is 10 % slower than M10a** (454.8 against 413.3 ms, same configuration); the
+  comparison above uses the same-session control.
+- Energies are not compared here; the batched client's agreement with the in-process adapter is
+  M13b test 2 (`mace_client_batch_cueq`, `long_mace_client_batch`).
+
+Outcome: on an 8 GB card, use `beads_per_batch = 8` for MACE-OFF23 small in float32 on the
+660-atom box; c = 16 needs a larger card.

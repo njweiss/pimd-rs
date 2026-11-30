@@ -176,8 +176,8 @@ Deterministic (default `./scripts/check.sh`):
 - [x] Phase B (`./scripts/check.sh` green on macOS, 812 test passes at 1 and 4 threads, test lock intact)
 - [x] Phase C review (Gemini 4 Neon) with no blocking findings; should-fix + nit fixed; `QUESTIONS.md` has no open entries
 - [x] `validation/RESULTS.md` updated through M10a; `CLAUDE.md` and `README.md` status tables updated
-- [ ] Full Linux/GPU validation gate (`CHECK_LONG=1`, `CHECK_TORCH=1`, `CHECK_CUEQ=1`) green
-- [ ] **Release Gate R1:** owner approves merge to `main` and GitHub tag `v0.1.0`
+- [x] Full Linux/GPU validation gate (`CHECK_LONG=1`, `CHECK_TORCH=1`, `CHECK_CUEQ=1`) green
+- [x] **Release Gate R1:** owner approves merge to `main` and GitHub tag `v0.1.0`
 
 ## After review (2026-11-28)
 
