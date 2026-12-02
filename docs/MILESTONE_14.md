@@ -218,5 +218,5 @@ k_vir_atoms = [0, 1, 2]    # optional: list of 0-based atom indices or "all"
 ## Acceptance
 
 - [x] Owner confirms decisions 1–5 and approves this brief + SPEC `E-10` / `R-1`–`R-5` additions (2026-12-01)
-- [ ] Phase A (`tests(m14):`), Phase B (`./scripts/check.sh` green, test lock intact), Phase C review with no blocking findings
-- [ ] `CLAUDE.md`, `docs/USAGE.md`, `docs/SPEC.md` roadmap updated; `QUESTIONS.md` has no open entries
+- [x] Phase A (`tests(m14):`), Phase B (`./scripts/check.sh` green, test lock intact), Phase C review with no blocking findings (2026-12-01)
+- [x] `CLAUDE.md`, `docs/USAGE.md`, `docs/SPEC.md` roadmap updated; `QUESTIONS.md` has no open entries (2026-12-01)

@@ -93,6 +93,8 @@ bitwise).
 | `rdf_bins`, `rdf_rmax_angstrom` | radial distribution function (E-7); both or neither; needs a cell |
 | `trajectory_every` | a `trajectory.xyz` frame every this many production steps |
 | `segment_correlations` | with `[dynamics]`, write each segment's correlation function (default `false`) |
+| `cv_every` | write `cv.csv` every this many production steps (requires `[[restraints]]`; default `[sampling]` `stride`) |
+| `k_vir_atoms` | `"all"` or a list of distinct 0-based atom indices for `k_vir.csv` |
 
 ### `[dynamics]`
 
@@ -117,11 +119,27 @@ small enough Δt at low temperature: at Δt = 0.1 fs and Ω = 16 000 cm⁻¹ it 
 150–200 K in 1D and silently sampled a wrong ensemble in 3D
 ([`experiments/m11-dynamics-failure-modes.md`](experiments/m11-dynamics-failure-modes.md)).
 
+### `[[restraints]]`
+
+Optional array of centroid collective-variable restraints acting on bead centroids q̄ (R-1 … R-5); each bias is applied equally to every bead so ring-polymer statistics and per-atom `K_vir` remain exact.
+
+| Key | Meaning |
+|---|---|
+| `kind` | `"distance"` (2 atoms), `"distance_diff"` (\|r_ab\| − \|r_cd\|, 4 atoms), or `"dihedral"` (proper torsion a–b–c–d in (−180°, 180°], 4 distinct atoms) |
+| `atoms` | 0-based atom indices (`[a, b]` for `distance`; `[a, b, c, d]` for `distance_diff` and `dihedral`) |
+| `target_angstrom`, `target_deg` | target s₀ (Å for `distance` / `distance_diff`; degrees for `dihedral`) |
+| `half_width_angstrom`, `half_width_deg` | optional flat-bottom half-width w ≥ 0 (default 0.0, harmonic; w ≤ 180° for `dihedral`) |
+| `k_kcal_mol_angstrom2`, `k_kcal_mol_rad2` | force constant k ≥ 0 (kcal/(mol·Å²) or kcal/(mol·rad²)); `k = 0` monitors the CV in `cv.csv` with zero bias energy and force |
+
+Restraints enter the checkpoint config hash; `[output]` `cv_every` and `k_vir_atoms` do not.
+
 ## Outputs
 
 | File | Content |
 |---|---|
 | `observables.csv` | per-atom primitive and virial total energies, mean potential and kinetic temperature at every `stride`-th production step (Eh, meV, K) |
+| `cv.csv` | step, time (fs), total centroid bias `u_bias_eh` (Eh) and each CV (`cv_<m>_angstrom` or `cv_<m>_deg`) every `cv_every`-th step, with `[[restraints]]` |
+| `k_vir.csv` | step, time (fs) and per-atom virial kinetic energy `k_vir_<i>_eh` (Eh, E-10) for each atom in `k_vir_atoms` at every `stride`-th step, with `k_vir_atoms` |
 | `rdf.csv` | g(r), with `rdf_bins` |
 | `trajectory.xyz` | bead positions, with `trajectory_every` |
 | `correlations.csv` | C_vv, C_xx and the Green–Kubo D(τ) with error bars, with `[dynamics]` |
