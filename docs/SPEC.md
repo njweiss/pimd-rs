@@ -143,7 +143,7 @@ Ring-polymer dynamics for Kubo-transformed time-correlation functions of the cen
 
 ## 9b. Centroid collective-variable restraints
 
-- **R-1** Centroid collective variables evaluate a scalar function s(q̄) on the bead centroids q̄_i = (1/P) Σ_{j=0}^{P−1} q_{j,i} (bohr, U-1). All inter-atomic displacement vectors use `Cell::minimum_image` when `cell = Some` and plain differences when `cell = None` (C-1, C-2):
+- **R-1** Centroid collective variables evaluate a scalar function s(q̄) on the bead centroids q̄_i = (1/P) Σ_{j=0}^{P−1} q_{j,i} (bohr, U-1). All inter-atomic displacement vectors use `Cell::min_image` when `cell = Some` and plain differences when `cell = None` (C-1, C-2):
   - `Distance { a, b }`: s = |r_ab|, r_ab = MIC(q̄_b − q̄_a) (bohr; a ≠ b).
   - `DistanceDiff { a, b, c, d }`: s = |r_ab| − |r_cd| (bohr; a ≠ b, c ≠ d).
   - `Dihedral { a, b, c, d }`: proper torsion angle φ ∈ (−π, π] (rad, IUPAC sign convention: atan2(|b_2|·b_1·(b_2 × b_3), (b_1 × b_2)·(b_2 × b_3)) with b_1 = MIC(q̄_b − q̄_a), b_2 = MIC(q̄_c − q̄_b), b_3 = MIC(q̄_d − q̄_c); four distinct atoms).

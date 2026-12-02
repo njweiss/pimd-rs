@@ -25,7 +25,7 @@ Enable free-energy calculations (umbrella sampling PMFs and per-atom mass-TI / H
 
 M1–M13 merged (`main` at `9a75115`). Relevant pieces:
 - `pimd_estimators::kinetic_virial` (`E-2`): computes total $K_{\text{vir}} = \frac{3N}{2\beta} - \frac{1}{2P}\sum_{j,i} (q_{j,i} - \bar{q}_i)\cdot F_{j,i}$.
-- `pimd_core::Cell::minimum_image`: orthorhombic minimum-image vector (`C-2`).
+- `pimd_core::Cell::min_image`: orthorhombic minimum-image vector (`C-2`).
 - `pimd_cli`: `system.masses_amu` already supports arbitrary per-atom masses (including scaled masses for mass-TI and deuterium); `Driver` checkpoint/restart with `Config::hash()`.
 
 ---
@@ -63,7 +63,7 @@ M1–M13 merged (`main` at `9a75115`). Relevant pieces:
 - **E-10** Per-atom virial kinetic energy: $K_{\text{vir}, i} = \frac{3}{2\beta} - \frac{1}{2P}\sum_{j=0}^{P-1} (q_{j,i} - \bar{q}_i)\cdot F_{j,i}$ in Eh for each atom $i = 0 \dots N-1$, summed $j$ ascending then dimension $d$ ascending (`D-3`). At $P = 1$, $K_{\text{vir}, i} = \frac{3}{2\beta}$ for every $i$. $\sum_i K_{\text{vir}, i} = K_{\text{vir}}$ (`E-2`) to floating-point rounding. Forces are $-\nabla V$ (`S-3`, `E-6`); any pure centroid restraint adds an identical force to every bead of atom $i$ and therefore contributes identically zero to $K_{\text{vir}, i}$.
 
 ### New Section 9b (Centroid collective-variable restraints):
-- **R-1** Centroid collective variables evaluate a scalar function $s(\bar{q})$ on the bead centroids $\bar{q}_i = \frac{1}{P}\sum_{j=0}^{P-1} q_{j,i}$ (in bohr, `U-1`). All inter-atomic displacement vectors use `Cell::minimum_image` when `cell = Some` and plain differences when `cell = None` (`C-1`, `C-2`):
+- **R-1** Centroid collective variables evaluate a scalar function $s(\bar{q})$ on the bead centroids $\bar{q}_i = \frac{1}{P}\sum_{j=0}^{P-1} q_{j,i}$ (in bohr, `U-1`). All inter-atomic displacement vectors use `Cell::min_image` when `cell = Some` and plain differences when `cell = None` (`C-1`, `C-2`):
   - `Distance { a, b }`: $s = |r_{ab}|$, $r_{ab} = \text{MIC}(\bar{q}_b - \bar{q}_a)$ (bohr; $a \ne b$).
   - `DistanceDiff { a, b, c, d }`: $s = |r_{ab}| - |r_{cd}|$ (bohr; $a \ne b$, $c \ne d$).
   - `Dihedral { a, b, c, d }`: proper torsion angle $\phi \in (-\pi, \pi]$ (rad, IUPAC sign convention: $\text{atan2}(|b_2|\,b_1\cdot(b_2\times b_3),\, (b_1\times b_2)\cdot(b_2\times b_3))$ with $b_1 = \text{MIC}(\bar{q}_b - \bar{q}_a)$, $b_2 = \text{MIC}(\bar{q}_c - \bar{q}_b)$, $b_3 = \text{MIC}(\bar{q}_d - \bar{q}_c)$; four distinct atoms).
@@ -72,10 +72,18 @@ M1–M13 merged (`main` at `9a75115`). Relevant pieces:
   - $U(s) = 0$ for $|\delta| \le w$; $U(s) = \frac{1}{2} k (|\delta| - w)^2$ for $|\delta| > w$.
   - $dU/ds = 0$ for $|\delta| \le w$; $dU/ds = k\,\text{sign}(\delta)\,(|\delta| - w)$ for $|\delta| > w$.
 - **R-3** Ring-polymer coupling (`RP-3`): because the ring polymer is sampled at $\beta_P = \beta / P$, adding physical free-energy bias $U_{\text{bias}}(\bar{q}) = \sum_m U_m(s_m(\bar{q}))$ adds $P\cdot U_{\text{bias}}(\bar{q})$ to $H_P$. Therefore `RestrainedPotential` adds $+U_{\text{bias}}(\bar{q})$ to every bead's `energies[j]` and adds $-\nabla_{\bar{q}_i} U_{\text{bias}}(\bar{q}) = -\sum_m \frac{dU_m}{ds_m}\nabla_{\bar{q}_i} s_m(\bar{q})$ to every bead's `forces[j, i]` (accumulated in restraint index order, `D-3`). For `P = 1` this reduces to the classical restraint (`RP-6`).
-- **R-4** Singular geometries: zero distance $|r_{ab}| = 0$ (when $dU/ds \ne 0$ or evaluating gradient) or collinear dihedral bonds $|b_1 \times b_2| = 0$ or $|b_2 \times b_3| = 0$ return `PotentialError::Backend(String)` (never `NaN`/`Inf`). `k = 0.0` (monitoring-only) adds zero energy and zero force.
+- **R-4** Singular geometries: zero distance $|r_{ab}| = 0$ or collinear dihedral bonds $|b_1 \times b_2| = 0$ or $|b_2 \times b_3| = 0$ unconditionally return `PotentialError::Backend(String)` (never `NaN`/`Inf`, even with `k = 0` or inside a flat bottom; Q48 item 2). `k = 0.0` (monitoring-only) adds zero energy and zero force for non-singular geometries.
 - **R-5** Validation & delegation: `RestrainedPotential::new` validates atom indices (distinct as required by `R-1`, `< n_atoms`), finite parameters, $k \ge 0$, $w \ge 0$ ($w \le \pi$ for `Dihedral`), else `PotentialError::InvalidParameter`. `evaluate` checks `subset = Some` → `Unsupported` (`P-4`) and atom count → `ShapeMismatch` (`P-1`), delegates to the inner potential, returns `virial: None` when any restraint has `k > 0.0` (else passes inner `virial` through), and combines energies/forces deterministically (`D-3`).
 
 ---
+
+## Clarifications (Q48, confirmed 2026-12-01)
+
+- `R-4` singular geometries: zero distance (`|r_ab| == 0`) and collinear dihedral bonds unconditionally return `PotentialError::Backend`, regardless of `k` or flat-bottom interior.
+- `Restraint::evaluate_centroid` accumulates `−∇_{q̄_i} U` into `forces_out` (leaving prefilled values and non-CV atoms untouched); `RestrainedPotential::eval_cvs` checks atom count, never invokes the inner potential, and returns unscaled `U_bias` (not `× P`); `evaluate` delegates once and returns `virial: None` whenever any `k > 0.0`.
+- `Config` gains `restraints: Vec<Restraint>`, `OutputConfig` gains `cv_every: Option<usize>` and `k_vir_atoms: Option<Vec<usize>>`; `cv_every` without `[[restraints]]` is rejected; `k_vir_atoms` entries must be distinct and `"all"` is case-sensitive; `half_width_deg = 180` is accepted; pre-M14 hashes without restraints stay unchanged.
+- `cv.csv` (`step,time_fs,u_bias_eh,cv_<m>_<angstrom|deg>...` at `s % cv_every == 0`) and `k_vir.csv` (`step,time_fs,k_vir_<i>_eh...` at `s % stride == 0`) write header + post-checkpoint rows on restart (matching `observables.csv`); monitor-only (`k = 0`) restraints leave `observables.csv` byte-identical to unrestrained runs.
+- `kinetic_virial_per_atom` shape-mismatch panics include `"shape"` in the message.
 
 ## In scope
 
@@ -122,7 +130,7 @@ pub struct Restraint {
 
 impl Restraint {
     /// Evaluates CV value s (bohr or rad), bias energy U(s) (Eh), and accumulates
-    /// centroid forces −∇_{q̄_i} U (Eh/bohr) into `grad_out` (len N, `[f64; 3]`).
+    /// centroid forces −∇_{q̄_i} U (Eh/bohr) into `forces_out` (len N, `[f64; 3]`).
     pub fn evaluate_centroid(
         &self,
         centroids: &[[f64; 3]],
