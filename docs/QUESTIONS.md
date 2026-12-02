@@ -68,3 +68,67 @@ Code and tests cite these numbers. Each decision now lives where the last column
 | Q45 | "All outputs unchanged bitwise" with `segment_correlations = false` refers to data files (`observables.csv`, `segments.csv`, `correlations.csv`, `checkpoint.bin`, `rdf.csv`, `trajectory.xyz`); the extra `{config:#?}` line in `run.log` is accepted | MILESTONE_12 Clarifications |
 | Q46 | Ten details pinned by the M13a tests (`bead <j>` error text, `STATUS`→`BATCHPOS`→`GETBATCH`, P = 0 silent, `beads_per_batch()` returns configured `Some(c)`, drop cleanup on `Some(0)`, TCP `n_clients == 0` pre-bind, `mace` foreign keys before `torch` gate, `SocketBatch` validation, behavioral worker checks, branch `milestone-13`) | MILESTONE_13 Clarifications (M13a) |
 | Q47 | Eleven details pinned by the M13b tests (`serve_batch` `model.compute_batch(pos, h)` interface & loop, `ase_client.py` zero virials, `--factory` Calculator or batch callable `fn(list[Atoms]) -> (E, F)`, `ase.Atoms` cell/pbc construction, bad CLI exit, equivalent N check, `PIMD_REF_PYTHON` test override, static `.serve`/`.serve_batch` checks, M10a MACE tolerances, `check.sh` wiring for `mace_client_batch_cueq` & `long_mace_client_batch`) | MILESTONE_13 Clarifications (M13b) |
+
+## Q48 (open) — Details pinned by the M14 tests
+Milestone: 14   Raised by: test author
+Spec text: E-10, R-1 … R-5; MILESTONE_14 decisions 1a–5a, "Public API (stubs)", "TOML config format".
+Test or code: `crates/pimd-{potentials,estimators,integrators,cli}/tests/` (M14 files), stubs in
+`pimd_potentials::restraint`, `pimd_estimators::energy`, `pimd_cli::config`.
+What seems wrong / ambiguous, and what the tests pin:
+1. Naming: R-1 and the brief say `Cell::minimum_image`; the method is `Cell::min_image` (C-2). The
+   `evaluate_centroid` doc in the brief says `grad_out`, the parameter is `forces_out`. Tests pin:
+   `evaluate_centroid` returns (s, U) and *adds* −∇_{q̄_i}U to `forces_out` (prefilled values kept,
+   atoms outside the CV untouched); with k = 0 or |δ| ≤ w it adds nothing and returns U = 0.
+2. R-4 vs the brief: the brief qualifies zero distance as an error "when dU/ds ≠ 0 or evaluating the
+   gradient", R-4 does not. Tests pin `Backend` for zero distance only with k > 0 (Distance, the
+   second pair of DistanceDiff, coincident periodic images), and for collinear dihedrals with k > 0
+   and k = 0 (φ undefined), from `evaluate`, `evaluate_centroid` and (dihedral) `eval_cvs`. Zero
+   distance with k = 0 or inside a flat bottom is not tested; owner to decide.
+3. `RestrainedPotential`: `eval_cvs` returns `ShapeMismatch` for a wrong atom count, never calls the
+   inner potential, and its U_bias is not multiplied by P; `evaluate` calls the inner potential
+   exactly once, checks the atom count itself (even if the inner potential accepts any N), and
+   returns `virial: None` whenever any k > 0 (also when every CV is inside its flat bottom).
+   `InvalidParameter` is checked by variant only (`what` free). Duplicate restraints are allowed and
+   add up.
+4. `pimd_cli::Config` gains `restraints: Vec<pimd_potentials::Restraint>` (atomic units, file
+   order); `OutputConfig` gains `cv_every: Option<usize>` (`None` without restraints, else the key
+   or `stride`) and `k_vir_atoms: Option<Vec<usize>>` ("all" resolved to 0 … N−1, a list kept in
+   the order given). No existing test builds `Config` or `OutputConfig` literally (grep of
+   `crates/pimd-cli/tests/`), so the new fields break nothing.
+5. Error naming (lenient): `Parse` whose message contains the key, or `InvalidValue` whose `what`
+   contains it. An unknown `kind` is `Parse`. Pinned choices: `cv_every` without `[[restraints]]` is
+   an error naming `cv_every` (as `segment_correlations` without `[dynamics]`); `k_vir_atoms` must be
+   distinct (the brief's "unique or ordered as given" read as distinct, order kept); "all" is
+   case-sensitive; any finite `target_deg` is accepted (δ is wrapped); `half_width_deg = 180` is
+   accepted, 180.5 rejected; non-finite target, k or half-width rejected naming the key.
+6. Units: Å → bohr x/B, degrees → rad x·π/180 (plain maths, not a U-2 constant; `to_radians` is
+   fine), kcal/(mol·Å²) → Eh/bohr² k·B²/H, kcal/(mol·rad²) → Eh/rad² k/H; compared to 4 ulp.
+7. `cv.csv`: header `step,time_fs,u_bias_eh,cv_<m>_<angstrom|deg>…` (m = restraint index,
+   `angstrom` for distance and distance_diff); a row after every production step s with
+   s % cv_every == 0; `time_fs` = s·dt in fs; `u_bias_eh` = Σ_m U_m (not ×P); dihedrals in degrees in
+   (−180, 180]. `k_vir.csv`: header `step,time_fs,k_vir_<i>_eh…` in `k_vir_atoms` order, a row at
+   every s % stride == 0, values E-10 from the run's (biased) forces. Numbers compared to rel 1e-10.
+   With `k_vir_atoms` alone, `k_vir.csv` and no `cv.csv`; with neither key, neither file.
+8. Decision 1a in the CLI: `observables.csv` of a restrained run is bitwise the reference loop
+   `RingPolymerSim` + `RestrainedPotential::new(LennardJones, N, restraints)`; monitor-only (k = 0)
+   restraints leave `observables.csv` byte-identical to the unrestrained run (they must add exactly
+   zero).
+9. Restart: each restarted file (`observables.csv`, `cv.csv`, `k_vir.csv`) holds its header and only
+   rows after the checkpoint (as since M4); concatenation equals the uninterrupted file. A restart
+   with other `cv_every` or `k_vir_atoms` is accepted.
+10. Hash: without restraints the `config hash` lines equal those of `pimd-rs` built at aed61e1
+    (`0xa41df01dcdc05264` for the M14 gas config, `0xbc768f3a57024bdf` for `common::BASE`); restraint
+    order, kind, atoms, target, half-width and k all enter it.
+11. `kinetic_virial_per_atom` shape-mismatch panics carry a message containing "shape" (as
+    `kinetic_virial`'s), so the `should_panic` tests fail on the `unimplemented!()` stub. Its D-3
+    test is repeat calls plus four `std::thread`s (`pimd-estimators` has no `rayon` dev-dependency);
+    1-vs-4-thread invariance of `k_vir.csv` is tested in `pimd-cli`.
+12. Placement: the "zero contamination" test is in `pimd-estimators/tests` (it needs
+    `kinetic_virial_per_atom`; `pimd-integrators` cannot depend on `pimd-estimators` without a new
+    dev-dependency); the centroid-distribution and NVE tests are in `pimd-integrators/tests` with
+    their own H_P and centroids.
+13. Statistical tolerances (WORKFLOW): per-atom ⟨K_vir,i⟩ 5σ + 0.4 % (reference: |bias| ≤ 0.05 % at dt
+    and dt/2); centroid ⟨(d − d₀)²⟩ 5σ + 1 % (reference: no bias resolved beyond ~1σ ≈ 0.6 % at dt and
+    dt/2, 16× longer runs); NVE ratio of max |ΔH_P| at dt = 0.01 vs 0.005 in [3, 5] (reference 3.8).
+Proposed resolution: accept items 1, 3–13 as pinned; decide item 2.
+Owner decision:

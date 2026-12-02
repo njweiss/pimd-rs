@@ -110,6 +110,7 @@ pub fn run_until(
     out_dir: &Path,
     stop: &AtomicBool,
 ) -> Result<RunSummary, CliError> {
+    unimplemented_m14(config);
     let s = &config.sampling;
     let mut rng = Rng::from_seed(s.seed);
     let state = initial_state(config, &mut rng)?;
@@ -171,6 +172,7 @@ pub fn run_from_checkpoint_until(
     out_dir: &Path,
     stop: &AtomicBool,
 ) -> Result<RunSummary, CliError> {
+    unimplemented_m14(config);
     let bytes = fs::read(checkpoint)?;
     let d = Driver::decode(config, &bytes)?;
     if d.step > config.sampling.n_steps {
@@ -186,6 +188,14 @@ pub fn run_from_checkpoint_until(
         &format!("checkpoint at production step {}", d.step),
     )?;
     d.production(config, out_dir, stop)
+}
+
+/// Restraints, `cv.csv` and `k_vir.csv` (MILESTONE_14).
+fn unimplemented_m14(config: &Config) {
+    let o = &config.output;
+    if !config.restraints.is_empty() || o.cv_every.is_some() || o.k_vir_atoms.is_some() {
+        unimplemented!("M14: restraints, cv.csv and k_vir.csv");
+    }
 }
 
 /// Everything a run carries from step to step; exactly what `checkpoint.bin` stores.

@@ -1,4 +1,4 @@
-//! Energy estimators E-1 … E-5 and the ring-polymer Hamiltonian H_P (RP-3).
+//! Energy estimators E-1 … E-5, E-10 and the ring-polymer Hamiltonian H_P (RP-3).
 //!
 //! All results are totals over atoms and Cartesian components, in Eh. Positions `q` and forces
 //! have shape `[P, N, 3]` (bohr, Eh/bohr), `masses` length N (m_e), `energies` length P (Eh),
@@ -50,6 +50,17 @@ pub fn kinetic_virial(q: &Beads, forces: &Beads, beta: f64) -> f64 {
         }
     }
     3.0 * n as f64 / (2.0 * beta) - sum / (2.0 * p as f64)
+}
+
+/// Per-atom virial kinetic energy K_vir,i = 3/(2β) − (1/(2P)) Σ_j (q_{j,i} − q̄_i)·F_{j,i} (E-10),
+/// in Eh, one value per atom i = 0 … N−1 (length N), summed j ascending then dimension d ascending
+/// (D-3). `q` and `forces` have shape `[P, N, 3]` (bohr, Eh/bohr, forces −∇V, S-3); `beta` in
+/// Eh⁻¹. The values sum to `kinetic_virial` (E-2) up to rounding; at P = 1 every value is 3/(2β).
+///
+/// Panics if `forces` and `q` differ in shape (Q4).
+pub fn kinetic_virial_per_atom(q: &Beads, forces: &Beads, beta: f64) -> Vec<f64> {
+    let _ = (q, forces, beta);
+    unimplemented!("M14: kinetic_virial_per_atom (E-10)")
 }
 
 /// Bead-averaged potential V̄ = (1/P) Σ_j V(q_j) (E-3), with P = `energies.len()`.

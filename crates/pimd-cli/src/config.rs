@@ -7,7 +7,7 @@ use pimd_core::units::{
     K_B_HARTREE_PER_KELVIN, beta_from_kelvin,
 };
 use pimd_core::{Cell, Transform};
-use pimd_potentials::LjParams;
+use pimd_potentials::{LjParams, Restraint};
 use pimd_socket::Address;
 use serde::Deserialize;
 
@@ -26,6 +26,9 @@ pub struct Config {
     pub output: OutputConfig,
     /// `[dynamics]` (MILESTONE_7): RPMD/TRPMD segment cycles (Y-1); `None` without the section.
     pub dynamics: Option<DynamicsConfig>,
+    /// `[[restraints]]` (MILESTONE_14): centroid CV restraints in atomic units (bohr, rad,
+    /// Eh/bohr², Eh/rad²; R-1, R-2), in file order; empty without the array.
+    pub restraints: Vec<Restraint>,
 }
 
 /// The dynamics of a segment (Y-1).
@@ -183,6 +186,14 @@ pub struct OutputConfig {
     /// Write per-segment correlation rows (`segment_c_vv.csv`, and `segment_c_xx.csv` without a
     /// cell) when `[dynamics]` is configured (default `false`; outside config hash).
     pub segment_correlations: bool,
+    /// Write a `cv.csv` row at production steps s with s % cv_every == 0 (MILESTONE_14): `None`
+    /// without `[[restraints]]`, else the `cv_every` key (≥ 1) or `[sampling] stride` when the
+    /// key is absent. Outside the config hash.
+    pub cv_every: Option<usize>,
+    /// Atoms (0-based, distinct, < N, in the order given) whose K_vir,i (E-10) `k_vir.csv`
+    /// records at every recorded step (MILESTONE_14); `"all"` gives 0 … N−1; `None` without the
+    /// key. Outside the config hash.
+    pub k_vir_atoms: Option<Vec<usize>>,
 }
 
 /// RDF histogram settings (E-7).
@@ -408,6 +419,7 @@ struct RawConfig {
     sampling: RawSampling,
     output: RawOutput,
     dynamics: Option<RawDynamics>,
+    restraints: Option<toml::Value>,
 }
 
 #[derive(Deserialize)]
@@ -661,6 +673,8 @@ struct RawOutput {
     trajectory_every: Option<usize>,
     #[serde(default)]
     segment_correlations: bool,
+    cv_every: Option<usize>,
+    k_vir_atoms: Option<toml::Value>,
 }
 
 /// Appends `v` as 8 little-endian bytes (config hash and checkpoint encoding).
@@ -719,7 +733,11 @@ impl RawConfig {
             sampling: sa,
             output: out,
             dynamics: dy,
+            restraints,
         } = self;
+        if restraints.is_some() || out.cv_every.is_some() || out.k_vir_atoms.is_some() {
+            unimplemented!("M14: [[restraints]], output.cv_every and output.k_vir_atoms");
+        }
         let n_atoms = at_least_one("system.n_atoms", sy.n_atoms)?;
         let n_beads = at_least_one("sampling.n_beads", sa.n_beads)?;
         // Q17: sizes that cannot be allocated, checked before anything of that size is.
@@ -963,6 +981,8 @@ impl RawConfig {
                 .map(|t| at_least_one("output.trajectory_every", t))
                 .transpose()?,
             segment_correlations: out.segment_correlations,
+            cv_every: None,
+            k_vir_atoms: None,
         };
         if output.segment_correlations && dy.is_none() {
             return Err(CliError::Parse(
@@ -986,6 +1006,7 @@ impl RawConfig {
             sampling,
             output,
             dynamics,
+            restraints: Vec::new(),
         })
     }
 }
