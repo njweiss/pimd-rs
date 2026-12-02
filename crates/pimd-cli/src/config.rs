@@ -842,10 +842,18 @@ impl RawRestraint {
                 "half_width_angstrom",
                 self.half_width_angstrom.unwrap_or(0.0),
             )?;
+            let target_bohr = target / BOHR_IN_ANGSTROM;
+            if !target_bohr.is_finite() {
+                return Err(invalid("restraints.target_angstrom", target));
+            }
+            let half_width_bohr = w / BOHR_IN_ANGSTROM;
+            if !half_width_bohr.is_finite() {
+                return Err(invalid("restraints.half_width_angstrom", w));
+            }
             Ok(Restraint {
                 cv,
-                target: target / BOHR_IN_ANGSTROM,
-                half_width: w / BOHR_IN_ANGSTROM,
+                target: target_bohr,
+                half_width: half_width_bohr,
                 k: k * BOHR_IN_ANGSTROM * BOHR_IN_ANGSTROM / HARTREE_IN_KCAL_PER_MOL,
             })
         }

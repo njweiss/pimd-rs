@@ -63,14 +63,23 @@ impl Restraint {
     /// `centroids` (length N, bohr), and adds the centroid forces −∇_{q̄_i} U (Eh/bohr) to
     /// `forces_out` (length N). With k = 0 or |δ| ≤ w, U = 0 and nothing is added.
     ///
-    /// Errors: `PotentialError::Backend` for a singular geometry (zero distance, collinear
-    /// dihedral bonds; R-4), whatever k and w.
+    /// Errors: `PotentialError::InvalidParameter` for invalid atom indices or parameters (R-5);
+    /// `PotentialError::ShapeMismatch` when `forces_out.len() != centroids.len()`;
+    /// `PotentialError::Backend` for a singular geometry (zero distance, collinear dihedral
+    /// bonds; R-4), whatever k and w.
     pub fn evaluate_centroid(
         &self,
         centroids: &[[f64; 3]],
         cell: Option<&Cell>,
         forces_out: &mut [[f64; 3]],
     ) -> Result<(f64, f64), PotentialError> {
+        self.validate(centroids.len())?;
+        if forces_out.len() != centroids.len() {
+            return Err(PotentialError::ShapeMismatch {
+                expected: centroids.len(),
+                actual: forces_out.len(),
+            });
+        }
         let (s, u, _) = self.apply(centroids, cell, forces_out)?;
         Ok((s, u))
     }
@@ -207,9 +216,9 @@ impl Bond {
     ) -> Result<Bond, PotentialError> {
         let r = displacement(x[a], x[b], cell);
         let len = dot(r, r).sqrt();
-        if len == 0.0 {
+        if !(r.into_iter().all(f64::is_finite) && len > 0.0 && len.is_finite()) {
             return Err(PotentialError::Backend(format!(
-                "restraint: zero distance between atoms {a} and {b} (R-4)"
+                "restraint: zero or non-finite distance between atoms {a} and {b} (R-4)"
             )));
         }
         Ok(Bond { a, b, r, len })
@@ -248,11 +257,22 @@ impl CvGeometry {
                 let b1 = displacement(x[a], x[b], cell);
                 let b2 = displacement(x[b], x[c], cell);
                 let b3 = displacement(x[c], x[d], cell);
+                let b2_sq = dot(b2, b2);
                 let m = cross(b1, b2);
                 let n = cross(b2, b3);
-                if dot(m, m) == 0.0 || dot(n, n) == 0.0 {
+                let m_sq = dot(m, m);
+                let n_sq = dot(n, n);
+                let finite_vecs = b1.into_iter().chain(b2).chain(b3).all(f64::is_finite);
+                if !(finite_vecs
+                    && b2_sq > 0.0
+                    && b2_sq.is_finite()
+                    && m_sq > 0.0
+                    && m_sq.is_finite()
+                    && n_sq > 0.0
+                    && n_sq.is_finite())
+                {
                     return Err(PotentialError::Backend(format!(
-                        "restraint: collinear bonds in dihedral {a}-{b}-{c}-{d} (R-4)"
+                        "restraint: collinear or non-finite bonds in dihedral {a}-{b}-{c}-{d} (R-4)"
                     )));
                 }
                 CvGeometry::Dihedral {
