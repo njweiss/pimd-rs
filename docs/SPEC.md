@@ -92,6 +92,7 @@ All return totals over atoms and Cartesian components, in Eh. The energy estimat
 - **E-7** RDF: `n_bins` equal bins on [0, r_max) (pairs with r ≥ r_max are not counted; a distance below r_max that rounds past the last bin goes into the last bin), r_max ≤ L_min/2, cell required; a configuration with P = 0 is `ShapeMismatch` (Q12). With C_b the number of pair distances (i < j) over all beads falling in bin b and V_shell(b) = (4π/3)(r_{b+1}³ − r_b³): g_b = 2·C_b·V / (P·N·(N−1)·V_shell(b)). An ideal gas gives g = 1 in expectation. Requires N ≥ 2 (else `InvalidValue`); before any sample g is all zeros (Q10).
 - **E-8** Classical pressure (P = 1): p = (2K + tr W)/(3V), with K = Σ_i |p_i|²/(2 m_i), virial W = Σ_{i<j} r_ij ⊗ f_ij, r_ij = r_i − r_j, f_ij the force on i from j.
 - **E-9** Exact finite-P reference (derived from Z_P = (P/β)^P / Π_k Ω_k per Cartesian component, Ω_k² = ω_k² + ω², and verified numerically against −∂ ln Z_P/∂β and Monte Carlo): for N atoms in `Harmonic` with frequency ω, ⟨E_prim⟩ = ⟨E_vir⟩ = (3N/β) Σ_{k=0}^{P−1} ω²/(ω_k² + ω²), independent of mass. P = 1 gives 3N/β; P → ∞ gives 3N·(ω/2)·coth(βω/2). Statistical tests must use this finite-P value, not the P → ∞ limit.
+- **E-10** Per-atom virial kinetic energy: K_{vir,i} = 3/(2β) − (1/(2P)) Σ_{j=0}^{P−1} (q_{j,i} − q̄_i)·F_{j,i} in Eh for each atom i = 0 … N−1, summed j ascending then dimension d ascending (D-3). At P = 1, K_{vir,i} = 3/(2β) for every i. Σ_i K_{vir,i} = K_vir (E-2) to floating-point rounding. Forces are −∇V (S-3, E-6); any pure centroid restraint adds an identical force to every bead of atom i and therefore contributes identically zero to K_{vir,i}.
 
 ## 8a. Dynamics
 
@@ -140,6 +141,19 @@ Ring-polymer dynamics for Kubo-transformed time-correlation functions of the cen
   - Errors (K-5): wrong `b` or `N`, non-finite energy/force/virial, unexpected header, EOF, or timeout → `PotentialError::Backend` naming the lowest failing bead index (the chunk's first bead for framing/I/O errors, or `first + local_b` for non-finite values in bead `local_b`). `virial` is `Some(W_0)` for `P = 1` and `None` for `P > 1` (K-6).
 - **K-9** `crates/pimd-socket/scripts/ase_client.py` is an i-PI (K-2) and batched (K-8, `--batch`) socket client wrapping a user-supplied ASE `Calculator` or batch callable (`--calculator module:Class [--kwargs JSON]` or `--factory file.py:func`), reading species from `--config` (as K-7), converting bohr ↔ Å and eV ↔ Eh with the U-2 constants only (never `ase.units`), checking orthorhombic/gas-phase cells and atom counts as K-7, and keeping no state between calls.
 
+## 9b. Centroid collective-variable restraints
+
+- **R-1** Centroid collective variables evaluate a scalar function s(q̄) on the bead centroids q̄_i = (1/P) Σ_{j=0}^{P−1} q_{j,i} (bohr, U-1). All inter-atomic displacement vectors use `Cell::minimum_image` when `cell = Some` and plain differences when `cell = None` (C-1, C-2):
+  - `Distance { a, b }`: s = |r_ab|, r_ab = MIC(q̄_b − q̄_a) (bohr; a ≠ b).
+  - `DistanceDiff { a, b, c, d }`: s = |r_ab| − |r_cd| (bohr; a ≠ b, c ≠ d).
+  - `Dihedral { a, b, c, d }`: proper torsion angle φ ∈ (−π, π] (rad, IUPAC sign convention: atan2(|b_2|·b_1·(b_2 × b_3), (b_1 × b_2)·(b_2 × b_3)) with b_1 = MIC(q̄_b − q̄_a), b_2 = MIC(q̄_c − q̄_b), b_3 = MIC(q̄_d − q̄_c); four distinct atoms).
+- **R-2** Unified flat-bottom / harmonic bias: for target s_0, half-width w ≥ 0, force constant k ≥ 0 (all in atomic units: Eh/bohr² or Eh/rad²):
+  - δ = s − s_0 for `Distance` / `DistanceDiff`; δ = wrap_{(−π,π]}(s − s_0) for `Dihedral` (w ≤ π).
+  - U(s) = 0 and dU/ds = 0 for |δ| ≤ w; U(s) = ½ k (|δ| − w)² and dU/ds = k·sign(δ)·(|δ| − w) for |δ| > w.
+- **R-3** Ring-polymer coupling (RP-3): because the ring polymer is sampled at β_P = β/P, adding physical free-energy bias U_bias(q̄) = Σ_m U_m(s_m(q̄)) adds P·U_bias(q̄) to H_P. Therefore `RestrainedPotential` adds +U_bias(q̄) to every bead's `energies[j]` and adds −∇_{q̄_i} U_bias(q̄) = −Σ_m (dU_m/ds_m) ∇_{q̄_i} s_m(q̄) to every bead's `forces[j, i]` (accumulated in restraint index order, D-3). For P = 1 this reduces to the classical restraint (RP-6).
+- **R-4** Singular geometries: zero distance |r_ab| = 0 or collinear dihedral bonds |b_1 × b_2| = 0 or |b_2 × b_3| = 0 return `PotentialError::Backend(String)` (never NaN/Inf). `k = 0.0` (monitoring-only) adds zero energy and zero force.
+- **R-5** Validation & delegation: `RestrainedPotential::new` validates atom indices (distinct as required by R-1, < n_atoms), finite parameters, k ≥ 0, w ≥ 0 (w ≤ π for `Dihedral`), else `PotentialError::InvalidParameter`. `evaluate` checks `subset = Some` → `Unsupported` (P-4) and atom count → `ShapeMismatch` (P-1), delegates to the inner potential, returns `virial: None` when any restraint has k > 0.0 (else passes inner `virial` through), and combines energies/forces deterministically (D-3).
+
 ## 10. Neighbor lists
 
 - **N-1** `NeighborList` is a Verlet list of full pairs: `neighbors(i)` lists every j ≠ i with r_ij < `cutoff + skin` (strict; minimum image if a cell is given), sorted ascending.
@@ -164,4 +178,4 @@ Ring-polymer dynamics for Kubo-transformed time-correlation functions of the cen
 | M11 | Study of dynamics failure modes: tier 1 Morse OH (exact reference), tier 2 gas-phase H₂O with MACE-OFF23 | experiment log; no engine change |
 | M12 | Pre-release polish: PA-CMD `t_est_k` fix, per-segment correlations, `SIGINT`/`SIGTERM` checkpointing, `--overwrite`, orthorhombic `pimd-traj`, standalone `ipi_protocol.py`, Z = 1..118; R1 (`v0.1.0`) | A/B/C |
 | M13 | M13a persistent socket workers & batched socket protocol (K-8); M13b batched MACE client & generic ASE client (K-9) | A/B/C |
-| M14 | Collective-variable restraints, umbrella sampling, per-atom `K_vir` | A/B/C |
+| M14 | Centroid CV restraints (`R-1` … `R-5`), umbrella sampling outputs (`cv.csv`), per-atom `K_vir` (`E-10`, `k_vir.csv`) | A/B/C |
