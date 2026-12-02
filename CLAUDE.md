@@ -69,7 +69,7 @@ pixi run test-validation        # same as CHECK_LONG=1 ./scripts/check.sh
 | M11 Study: dynamics failure modes (no engine change) | tier 1 Morse OH accepted (2026-11-15); tier 2 gas-phase H₂O, MACE-OFF23 small, accepted (2026-11-28) |
 | M12 Pre-release polish, PA-CMD `t_est_k` fix, resilience; release gate R1 | merged; R1 passed, `v0.1.0` tagged (2026-11-28) |
 | M13 Batched socket protocol (K-8), persistent workers, batched MACE client, ASE client (K-9) | M13a merged (2026-11-28); M13b merged (2026-11-29) |
-| M14 CV restraints, umbrella sampling, per-atom `K_vir` | implemented & reviewed on `milestone-14` (2026-12-01); ready to merge |
+| M14 CV restraints, umbrella sampling, per-atom `K_vir` | merged (2026-12-01) |
 
 Update this table when a milestone merges.
 
