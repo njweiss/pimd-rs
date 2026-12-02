@@ -3,11 +3,11 @@
 //! (U-3).
 
 use pimd_core::units::{
-    AMU_IN_ELECTRON_MASSES, BOHR_IN_ANGSTROM, FS_IN_ATOMIC_TIME, HARTREE_IN_WAVENUMBERS,
-    K_B_HARTREE_PER_KELVIN, beta_from_kelvin,
+    AMU_IN_ELECTRON_MASSES, BOHR_IN_ANGSTROM, FS_IN_ATOMIC_TIME, HARTREE_IN_KCAL_PER_MOL,
+    HARTREE_IN_WAVENUMBERS, K_B_HARTREE_PER_KELVIN, beta_from_kelvin,
 };
 use pimd_core::{Cell, Transform};
-use pimd_potentials::{LjParams, Restraint};
+use pimd_potentials::{Cv, LjParams, Restraint};
 use pimd_socket::Address;
 use serde::Deserialize;
 
@@ -219,6 +219,10 @@ impl Config {
     /// range rules are `InvalidValue` naming `dynamics.<key>` (a segment_steps that is not a
     /// multiple of corr_stride names `dynamics.segment_steps`); `n_steps` and `checkpoint_every`
     /// not multiples of the cycle name `sampling.n_steps` and `output.checkpoint_every`.
+    /// `[[restraints]]` (MILESTONE_14): an unknown kind or key, a unit key of the other CV family
+    /// or a missing required key are `Parse` naming the key, out-of-range values `InvalidValue`
+    /// naming `restraints.<key>`; `cv_every` without restraints is `Parse` naming it; a bad
+    /// `k_vir_atoms` is `InvalidValue` (or `Parse` for a wrong type) naming `output.k_vir_atoms`.
     pub fn from_toml_str(s: &str) -> Result<Config, CliError> {
         let raw: RawConfig = toml::from_str(s).map_err(|e| CliError::Parse(e.to_string()))?;
         raw.validate()
@@ -233,8 +237,10 @@ impl Config {
     /// threads, deterministic and the symbols (MILESTONE_6 "Config"), and min(c, P) for
     /// `beads_per_graph` = c only when it is < P (MILESTONE_8). Positions read from
     /// `positions_xyz` hash as if given inline (not the path). With `[dynamics]`, every one
-    /// of its fields is appended (MILESTONE_7); without it the hash is the M6 value. A checkpoint
-    /// restarts only under a config with the same hash.
+    /// of its fields is appended (MILESTONE_7); without it the hash is the M6 value. With
+    /// `[[restraints]]`, their number and every restraint's kind, atoms, target, half-width and k
+    /// (atomic units) are appended (MILESTONE_14); without them the hash is unchanged. A
+    /// checkpoint restarts only under a config with the same hash.
     pub(crate) fn hash(&self) -> u64 {
         let (sy, sa) = (&self.system, &self.sampling);
         let mut bytes = Vec::new();
@@ -343,6 +349,35 @@ impl Config {
             u(dy.corr_stride as u64);
             u(dy.n_lags as u64);
         }
+        // MILESTONE_14: restraints enter only when present, after everything above, so the hash
+        // of a config without them is unchanged.
+        if !self.restraints.is_empty() {
+            u(self.restraints.len() as u64);
+            for r in &self.restraints {
+                match r.cv {
+                    Cv::Distance { a, b } => {
+                        u(0);
+                        u(a as u64);
+                        u(b as u64);
+                    }
+                    Cv::DistanceDiff { a, b, c, d } => {
+                        u(1);
+                        for i in [a, b, c, d] {
+                            u(i as u64);
+                        }
+                    }
+                    Cv::Dihedral { a, b, c, d } => {
+                        u(2);
+                        for i in [a, b, c, d] {
+                            u(i as u64);
+                        }
+                    }
+                }
+                u(r.target.to_bits());
+                u(r.half_width.to_bits());
+                u(r.k.to_bits());
+            }
+        }
         fnv1a(&bytes)
     }
 }
@@ -419,7 +454,7 @@ struct RawConfig {
     sampling: RawSampling,
     output: RawOutput,
     dynamics: Option<RawDynamics>,
-    restraints: Option<toml::Value>,
+    restraints: Option<Vec<RawRestraint>>,
 }
 
 #[derive(Deserialize)]
@@ -677,6 +712,180 @@ struct RawOutput {
     k_vir_atoms: Option<toml::Value>,
 }
 
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+enum RawCvKind {
+    Distance,
+    DistanceDiff,
+    Dihedral,
+}
+
+/// One `[[restraints]]` table (MILESTONE_14 "TOML config format"), in user units.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRestraint {
+    kind: RawCvKind,
+    atoms: Vec<usize>,
+    target_angstrom: Option<f64>,
+    half_width_angstrom: Option<f64>,
+    k_kcal_mol_angstrom2: Option<f64>,
+    target_deg: Option<f64>,
+    half_width_deg: Option<f64>,
+    k_kcal_mol_rad2: Option<f64>,
+}
+
+impl RawRestraint {
+    /// The restraint in atomic units (U-3; R-1, R-2): Å → bohr, degrees → rad, kcal/(mol·Å²) →
+    /// Eh/bohr², kcal/(mol·rad²) → Eh/rad². Unit keys of the other CV family are `Parse` naming
+    /// the key; atom counts, indices (< `n_atoms`, distinct as R-1 requires) and parameter ranges
+    /// (R-5) are `InvalidValue` naming `restraints.<key>`.
+    fn validate(self, n_atoms: usize) -> Result<Restraint, CliError> {
+        let angular = matches!(self.kind, RawCvKind::Dihedral);
+        let length_keys = [
+            ("target_angstrom", self.target_angstrom.is_some()),
+            ("half_width_angstrom", self.half_width_angstrom.is_some()),
+            ("k_kcal_mol_angstrom2", self.k_kcal_mol_angstrom2.is_some()),
+        ];
+        let angle_keys = [
+            ("target_deg", self.target_deg.is_some()),
+            ("half_width_deg", self.half_width_deg.is_some()),
+            ("k_kcal_mol_rad2", self.k_kcal_mol_rad2.is_some()),
+        ];
+        let (foreign, kind) = if angular {
+            (length_keys, "dihedral")
+        } else {
+            (angle_keys, "distance and distance_diff")
+        };
+        if let Some((key, _)) = foreign.iter().find(|(_, present)| *present) {
+            return Err(CliError::Parse(format!(
+                "restraints: `{key}` does not belong to kind {kind}"
+            )));
+        }
+        let atoms = &self.atoms;
+        let want = match self.kind {
+            RawCvKind::Distance => 2,
+            RawCvKind::DistanceDiff | RawCvKind::Dihedral => 4,
+        };
+        if atoms.len() != want {
+            return Err(invalid("restraints.atoms", atoms.len() as f64));
+        }
+        if let Some(&i) = atoms.iter().find(|&&i| i >= n_atoms) {
+            return Err(invalid("restraints.atoms", i as f64));
+        }
+        let cv = match self.kind {
+            RawCvKind::Distance => Cv::Distance {
+                a: atoms[0],
+                b: atoms[1],
+            },
+            RawCvKind::DistanceDiff => Cv::DistanceDiff {
+                a: atoms[0],
+                b: atoms[1],
+                c: atoms[2],
+                d: atoms[3],
+            },
+            RawCvKind::Dihedral => Cv::Dihedral {
+                a: atoms[0],
+                b: atoms[1],
+                c: atoms[2],
+                d: atoms[3],
+            },
+        };
+        let distinct = match cv {
+            Cv::Distance { a, b } => a != b,
+            Cv::DistanceDiff { a, b, c, d } => a != b && c != d,
+            Cv::Dihedral { .. } => (0..4).all(|x| (x + 1..4).all(|y| atoms[x] != atoms[y])),
+        };
+        if !distinct {
+            return Err(invalid("restraints.atoms", atoms[0] as f64));
+        }
+        let finite = |key: &str, v: f64| {
+            if v.is_finite() {
+                Ok(v)
+            } else {
+                Err(invalid(&format!("restraints.{key}"), v))
+            }
+        };
+        let non_negative = |key: &str, v: f64| {
+            if v.is_finite() && v >= 0.0 {
+                Ok(v)
+            } else {
+                Err(invalid(&format!("restraints.{key}"), v))
+            }
+        };
+        if angular {
+            let target = finite("target_deg", need(self.target_deg, "target_deg")?)?;
+            let k = non_negative(
+                "k_kcal_mol_rad2",
+                need(self.k_kcal_mol_rad2, "k_kcal_mol_rad2")?,
+            )?;
+            let w = non_negative("half_width_deg", self.half_width_deg.unwrap_or(0.0))?;
+            if w > 180.0 {
+                return Err(invalid("restraints.half_width_deg", w));
+            }
+            Ok(Restraint {
+                cv,
+                target: target.to_radians(),
+                // R-5 allows w = π; the degree conversion must not round 180° above it.
+                half_width: w.to_radians().min(std::f64::consts::PI),
+                k: k / HARTREE_IN_KCAL_PER_MOL,
+            })
+        } else {
+            let target = finite(
+                "target_angstrom",
+                need(self.target_angstrom, "target_angstrom")?,
+            )?;
+            let k = non_negative(
+                "k_kcal_mol_angstrom2",
+                need(self.k_kcal_mol_angstrom2, "k_kcal_mol_angstrom2")?,
+            )?;
+            let w = non_negative(
+                "half_width_angstrom",
+                self.half_width_angstrom.unwrap_or(0.0),
+            )?;
+            Ok(Restraint {
+                cv,
+                target: target / BOHR_IN_ANGSTROM,
+                half_width: w / BOHR_IN_ANGSTROM,
+                k: k * BOHR_IN_ANGSTROM * BOHR_IN_ANGSTROM / HARTREE_IN_KCAL_PER_MOL,
+            })
+        }
+    }
+}
+
+/// `output.k_vir_atoms` (MILESTONE_14 decision 4a): exactly `"all"` (0 … N−1) or a non-empty
+/// list of distinct 0-based indices < `n_atoms`, order kept.
+fn k_vir_atoms(v: toml::Value, n_atoms: usize) -> Result<Vec<usize>, CliError> {
+    const KEY: &str = "output.k_vir_atoms";
+    match v {
+        toml::Value::String(s) if s == "all" => Ok((0..n_atoms).collect()),
+        toml::Value::Array(items) => {
+            if items.is_empty() {
+                return Err(invalid(KEY, 0.0));
+            }
+            let mut atoms = Vec::with_capacity(items.len());
+            for item in items {
+                let toml::Value::Integer(i) = item else {
+                    return Err(CliError::Parse(format!(
+                        "{KEY}: expected \"all\" or a list of atom indices"
+                    )));
+                };
+                let i = usize::try_from(i)
+                    .ok()
+                    .filter(|&i| i < n_atoms)
+                    .ok_or_else(|| invalid(KEY, i as f64))?;
+                if atoms.contains(&i) {
+                    return Err(invalid(KEY, i as f64));
+                }
+                atoms.push(i);
+            }
+            Ok(atoms)
+        }
+        _ => Err(CliError::Parse(format!(
+            "{KEY}: expected \"all\" or a list of atom indices"
+        ))),
+    }
+}
+
 /// Appends `v` as 8 little-endian bytes (config hash and checkpoint encoding).
 pub(crate) fn put_u64(w: &mut Vec<u8>, v: u64) {
     w.extend_from_slice(&v.to_le_bytes());
@@ -735,9 +944,6 @@ impl RawConfig {
             dynamics: dy,
             restraints,
         } = self;
-        if restraints.is_some() || out.cv_every.is_some() || out.k_vir_atoms.is_some() {
-            unimplemented!("M14: [[restraints]], output.cv_every and output.k_vir_atoms");
-        }
         let n_atoms = at_least_one("system.n_atoms", sy.n_atoms)?;
         let n_beads = at_least_one("sampling.n_beads", sa.n_beads)?;
         // Q17: sizes that cannot be allocated, checked before anything of that size is.
@@ -973,7 +1179,7 @@ impl RawConfig {
         if rdf.is_some() && n_atoms < 2 {
             return Err(invalid("system.n_atoms", n_atoms as f64));
         }
-        let output = OutputConfig {
+        let mut output = OutputConfig {
             rdf,
             checkpoint_every: at_least_one("output.checkpoint_every", out.checkpoint_every)?,
             trajectory_every: out
@@ -982,7 +1188,10 @@ impl RawConfig {
                 .transpose()?,
             segment_correlations: out.segment_correlations,
             cv_every: None,
-            k_vir_atoms: None,
+            k_vir_atoms: out
+                .k_vir_atoms
+                .map(|v| k_vir_atoms(v, n_atoms))
+                .transpose()?,
         };
         if output.segment_correlations && dy.is_none() {
             return Err(CliError::Parse(
@@ -993,6 +1202,22 @@ impl RawConfig {
         let dynamics = dy
             .map(|d| d.validate(n_atoms, sampling.n_steps, output.checkpoint_every))
             .transpose()?;
+
+        let restraints = restraints
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| r.validate(n_atoms))
+            .collect::<Result<Vec<Restraint>, CliError>>()?;
+        output.cv_every = match (out.cv_every, restraints.is_empty()) {
+            (Some(_), true) => {
+                return Err(CliError::Parse(
+                    "output: cv_every requires [[restraints]]".to_string(),
+                ));
+            }
+            (Some(c), false) => Some(at_least_one("output.cv_every", c)?),
+            (None, false) => Some(sampling.stride),
+            (None, true) => None,
+        };
 
         Ok(Config {
             system: SystemConfig {
@@ -1006,7 +1231,7 @@ impl RawConfig {
             sampling,
             output,
             dynamics,
-            restraints: Vec::new(),
+            restraints,
         })
     }
 }

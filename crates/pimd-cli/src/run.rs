@@ -15,10 +15,10 @@ use pimd_core::units::{
 use pimd_core::{Beads, Rng, RngState};
 use pimd_estimators::{
     CentroidCorrelation, Rdf, centroid_velocity, green_kubo, hamiltonian, hamiltonian_dynamical,
-    potential_mean, total_primitive, total_virial,
+    kinetic_virial_per_atom, potential_mean, total_primitive, total_virial,
 };
 use pimd_integrators::{RingPolymerIntegrator, RingPolymerSim, RingState, Thermostat};
-use pimd_potentials::{LennardJones, Potential};
+use pimd_potentials::{Cv, LennardJones, Potential, RestrainedPotential};
 use pimd_socket::SocketPotential;
 
 use crate::config::{
@@ -62,8 +62,8 @@ pub struct Correlations {
 
 /// Runs `config` from its initial positions (or the initial lattice): `n_equil` equilibration
 /// steps, then `n_steps` production steps. Writes `observables.csv`, `rdf.csv` (with an RDF),
-/// `trajectory.xyz` (with `trajectory_every`), `checkpoint.bin` and `run.log` into `out_dir`
-/// (created if missing). A socket potential binds its address and waits for its clients first.
+/// `trajectory.xyz` (with `trajectory_every`), `cv.csv` (with `[[restraints]]`), `k_vir.csv`
+/// (with `k_vir_atoms`), `checkpoint.bin` and `run.log` into `out_dir` (created if missing). A socket potential binds its address and waits for its clients first.
 ///
 /// With `[dynamics]`, production is the segment cycle of Y-1 (decorrelation steps with PILE-L,
 /// the Y-2 redraw, a segment with `Off` or `Trpmd`), and the run also writes `segments.csv` (one
@@ -110,7 +110,6 @@ pub fn run_until(
     out_dir: &Path,
     stop: &AtomicBool,
 ) -> Result<RunSummary, CliError> {
-    unimplemented_m14(config);
     let s = &config.sampling;
     let mut rng = Rng::from_seed(s.seed);
     let state = initial_state(config, &mut rng)?;
@@ -172,7 +171,6 @@ pub fn run_from_checkpoint_until(
     out_dir: &Path,
     stop: &AtomicBool,
 ) -> Result<RunSummary, CliError> {
-    unimplemented_m14(config);
     let bytes = fs::read(checkpoint)?;
     let d = Driver::decode(config, &bytes)?;
     if d.step > config.sampling.n_steps {
@@ -188,14 +186,6 @@ pub fn run_from_checkpoint_until(
         &format!("checkpoint at production step {}", d.step),
     )?;
     d.production(config, out_dir, stop)
-}
-
-/// Restraints, `cv.csv` and `k_vir.csv` (MILESTONE_14).
-fn unimplemented_m14(config: &Config) {
-    let o = &config.output;
-    if !config.restraints.is_empty() || o.cv_every.is_some() || o.k_vir_atoms.is_some() {
-        unimplemented!("M14: restraints, cv.csv and k_vir.csv");
-    }
 }
 
 /// Everything a run carries from step to step; exactly what `checkpoint.bin` stores.
@@ -285,6 +275,28 @@ const SEG_HEADER: &str = "segment,step,h_start_eh,h_end_eh";
 /// The observables.csv header (MILESTONE_4 "Outputs").
 const OBS_HEADER: &str =
     "step,e_prim_eh,e_vir_eh,v_eh,t_est_k,e_prim_mev,e_vir_mev,e_prim_k,e_vir_k";
+
+/// `cv.csv` header (MILESTONE_14): step, time, U_bias, then one column per restraint m.
+fn cv_header(config: &Config) -> String {
+    let mut h = "step,time_fs,u_bias_eh".to_string();
+    for (m, r) in config.restraints.iter().enumerate() {
+        let unit = match r.cv {
+            Cv::Dihedral { .. } => "deg",
+            Cv::Distance { .. } | Cv::DistanceDiff { .. } => "angstrom",
+        };
+        h.push_str(&format!(",cv_{m}_{unit}"));
+    }
+    h
+}
+
+/// `k_vir.csv` header (MILESTONE_14): step, time, then K_vir,i for each selected atom i.
+fn k_vir_header(atoms: &[usize]) -> String {
+    let mut h = "step,time_fs".to_string();
+    for i in atoms {
+        h.push_str(&format!(",k_vir_{i}_eh"));
+    }
+    h
+}
 
 /// Checkpoint magic and format version.
 const MAGIC: &[u8; 8] = b"PIMDCKPT";
@@ -381,9 +393,23 @@ fn integrator(config: &Config) -> Result<RingPolymerIntegrator, CliError> {
     })
 }
 
-/// The configured potential: LJ in-process, the socket server once its clients have connected
-/// (K-1), or a MACE export in-process (P-6, feature `torch`).
+/// The configured potential, wrapped in a `RestrainedPotential` when `[[restraints]]` is present
+/// (MILESTONE_14 decision 1a; R-3).
 fn potential(config: &Config) -> Result<Box<dyn Potential>, CliError> {
+    let inner = unrestrained_potential(config)?;
+    if config.restraints.is_empty() {
+        return Ok(inner);
+    }
+    Ok(Box::new(RestrainedPotential::new(
+        inner,
+        config.system.n_atoms,
+        config.restraints.clone(),
+    )?))
+}
+
+/// The configured model: LJ in-process, the socket server once its clients have connected
+/// (K-1), or a MACE export in-process (P-6, feature `torch`).
+fn unrestrained_potential(config: &Config) -> Result<Box<dyn Potential>, CliError> {
     Ok(match &config.potential {
         PotentialConfig::Lj(lj) => Box::new(LennardJones::new(*lj)?),
         PotentialConfig::Socket {
@@ -505,6 +531,23 @@ impl Driver {
             Some(dy) => Some(SegmentFiles::create(config, dy, out_dir)?),
             None => None,
         };
+        let open = |name: &str, header: &str| -> Result<BufWriter<fs::File>, CliError> {
+            let mut f = BufWriter::new(fs::File::create(out_dir.join(name))?);
+            writeln!(f, "{header}")?;
+            Ok(f)
+        };
+        // (cv_every, writer), with `[[restraints]]` (MILESTONE_14).
+        let mut cv = match config.output.cv_every {
+            Some(c) if !config.restraints.is_empty() => {
+                Some((c, open("cv.csv", &cv_header(config))?))
+            }
+            _ => None,
+        };
+        // (atoms, writer), with `output.k_vir_atoms` (MILESTONE_14).
+        let mut k_vir = match &config.output.k_vir_atoms {
+            Some(atoms) => Some((atoms, open("k_vir.csv", &k_vir_header(atoms))?)),
+            None => None,
+        };
         // (trajectory_every, writer)
         let mut traj = match config.output.trajectory_every {
             Some(t) => Some((
@@ -531,8 +574,16 @@ impl Driver {
             {
                 self.write_frame(config, f)?;
             }
+            if let Some((c, f)) = cv.as_mut()
+                && self.step.is_multiple_of(*c)
+            {
+                self.write_cv(config, f)?;
+            }
             if self.step.is_multiple_of(s.stride) {
                 self.record(config, &mut obs)?;
+                if let Some((atoms, f)) = k_vir.as_mut() {
+                    self.write_k_vir(config, atoms, f)?;
+                }
             }
             if let (Some(dy), Some(f)) = (&config.dynamics, segs.as_mut()) {
                 self.dynamics_after(config, dy, f)?;
@@ -542,13 +593,22 @@ impl Driver {
                 if let Some(f) = segs.as_mut() {
                     f.flush()?;
                 }
-                if let Some((_, f)) = traj.as_mut() {
+                for (_, f) in [traj.as_mut(), cv.as_mut()].into_iter().flatten() {
+                    f.flush()?;
+                }
+                if let Some((_, f)) = k_vir.as_mut() {
                     f.flush()?;
                 }
                 self.write_checkpoint(config, out_dir)?;
             }
         }
         obs.flush()?;
+        if let Some((_, f)) = cv.as_mut() {
+            f.flush()?;
+        }
+        if let Some((_, f)) = k_vir.as_mut() {
+            f.flush()?;
+        }
         if let Some((_, f)) = traj.as_mut() {
             f.flush()?;
         }
@@ -740,6 +800,71 @@ impl Driver {
         if let Some(r) = self.rdf.as_mut() {
             r.accumulate(&st.q)?;
         }
+        Ok(())
+    }
+
+    /// One `cv.csv` row (MILESTONE_14): step, time in fs, U_bias(q̄) = Σ_m U_m in Eh (R-2, not
+    /// times P), and each restraint's CV at the centroids (R-1), distances in Å and dihedrals in
+    /// degrees in (−180, 180] (U-3).
+    fn write_cv(&self, config: &Config, f: &mut impl Write) -> Result<(), CliError> {
+        let centroids = self.sim.state().q.centroid();
+        let mut scratch = vec![[0.0; 3]; centroids.len()];
+        let mut u_bias = 0.0;
+        let mut values = Vec::with_capacity(config.restraints.len());
+        for r in &config.restraints {
+            let (s, u) =
+                r.evaluate_centroid(&centroids, config.system.cell.as_ref(), &mut scratch)?;
+            u_bias += u;
+            values.push(match r.cv {
+                Cv::Dihedral { .. } => {
+                    // φ ∈ (−π, π] can round onto ±180° in degrees; −180° is +180°.
+                    let deg = s.to_degrees();
+                    if deg <= -180.0 || deg > 180.0 {
+                        180.0
+                    } else {
+                        deg
+                    }
+                }
+                Cv::Distance { .. } | Cv::DistanceDiff { .. } => s * BOHR_IN_ANGSTROM,
+            });
+        }
+        write!(
+            f,
+            "{},{},{}",
+            self.step,
+            self.step as f64 * config.sampling.dt / FS_IN_ATOMIC_TIME,
+            u_bias
+        )?;
+        for v in values {
+            write!(f, ",{v}")?;
+        }
+        writeln!(f)?;
+        Ok(())
+    }
+
+    /// One `k_vir.csv` row (MILESTONE_14): step, time in fs, K_vir,i (E-10) in Eh for each atom
+    /// of `atoms`, from the run's positions and (biased) forces.
+    fn write_k_vir(
+        &self,
+        config: &Config,
+        atoms: &[usize],
+        f: &mut impl Write,
+    ) -> Result<(), CliError> {
+        let k =
+            kinetic_virial_per_atom(&self.sim.state().q, self.sim.forces(), config.sampling.beta);
+        write!(
+            f,
+            "{},{}",
+            self.step,
+            self.step as f64 * config.sampling.dt / FS_IN_ATOMIC_TIME
+        )?;
+        for &i in atoms {
+            let v = k
+                .get(i)
+                .ok_or_else(|| invalid("output.k_vir_atoms", i as f64))?;
+            write!(f, ",{v}")?;
+        }
+        writeln!(f)?;
         Ok(())
     }
 

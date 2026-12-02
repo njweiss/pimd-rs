@@ -59,8 +59,26 @@ pub fn kinetic_virial(q: &Beads, forces: &Beads, beta: f64) -> f64 {
 ///
 /// Panics if `forces` and `q` differ in shape (Q4).
 pub fn kinetic_virial_per_atom(q: &Beads, forces: &Beads, beta: f64) -> Vec<f64> {
-    let _ = (q, forces, beta);
-    unimplemented!("M14: kinetic_virial_per_atom (E-10)")
+    assert_same_shape(q, forces, "forces");
+    let p = q.n_beads();
+    let centroid = q.centroid();
+    let quantum = 3.0 / (2.0 * beta);
+    centroid
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let mut sum = 0.0;
+            for j in 0..p {
+                let (x, f) = (q.get(j, i), forces.get(j, i));
+                sum += (0..3).map(|d| (x[d] - c[d]) * f[d]).sum::<f64>();
+            }
+            if p == 0 {
+                quantum
+            } else {
+                quantum - sum / (2.0 * p as f64)
+            }
+        })
+        .collect()
 }
 
 /// Bead-averaged potential V̄ = (1/P) Σ_j V(q_j) (E-3), with P = `energies.len()`.
