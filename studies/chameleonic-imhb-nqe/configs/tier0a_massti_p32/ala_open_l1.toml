@@ -1,0 +1,47 @@
+# Tier 0a mass-TI (solute H): Ac-Ala-NHMe open l1 (lambda=0.172673), P=32
+[system]
+n_atoms = 22
+masses_amu = [12.011, 12.011, 15.999, 14.007, 33.8014588, 12.011, 12.011, 15.999, 14.007, 33.8014588, 12.011, 12.011, 33.8014588, 33.8014588, 33.8014588, 33.8014588, 33.8014588, 33.8014588, 33.8014588, 33.8014588, 33.8014588, 33.8014588]
+positions_xyz = "studies/chameleonic-imhb-nqe/out/start/ala/open.xyz"
+
+[potential]
+kind = "socket"
+address = "unix:/tmp/pimd-chameleon-ti-ala-open-l1.sock"
+n_clients = 1
+timeout_s = 600.0
+protocol = "batch"
+beads_per_batch = 32
+
+[sampling]
+temperature_kelvin = 300.0
+n_beads = 32
+dt_fs = 0.5
+tau0_fs = 100.0
+n_equil = 10000
+n_steps = 40000
+stride = 10
+seed = 14064
+
+[output]
+checkpoint_every = 10000
+cv_every = 20
+k_vir_atoms = "all"
+
+[[restraints]]
+kind = "distance"
+atoms = [2, 9]
+target_angstrom = 5.6
+half_width_angstrom = 1.4
+k_kcal_mol_angstrom2 = 30
+
+[[restraints]]
+kind = "dihedral"
+atoms = [1, 3, 5, 6]
+target_deg = 0
+k_kcal_mol_rad2 = 0
+
+[[restraints]]
+kind = "dihedral"
+atoms = [3, 5, 6, 8]
+target_deg = 0
+k_kcal_mol_rad2 = 0

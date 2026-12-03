@@ -41,3 +41,5 @@ __pycache__/
 
 # M10a: cuEquivariance venv (NVIDIA licence; installed out of the repo, README)
 /.venv-cueq/
+# Out-of-repo AIMNet2 venv (chameleonic IMHB study)
+/.venv-aimnet2/

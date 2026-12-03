@@ -1,0 +1,47 @@
+# Tier 0a mass-TI (solute H): 2-hydroxyacetophenone open l2 (lambda=0.500000), P=32
+[system]
+n_atoms = 18
+masses_amu = [12.011, 12.011, 12.011, 12.011, 12.011, 12.011, 15.999, 4.031300128, 12.011, 15.999, 12.011, 4.031300128, 4.031300128, 4.031300128, 4.031300128, 4.031300128, 4.031300128, 4.031300128]
+positions_xyz = "studies/chameleonic-imhb-nqe/out/start/hap/open.xyz"
+
+[potential]
+kind = "socket"
+address = "unix:/tmp/pimd-chameleon-ti-hap-open-l2.sock"
+n_clients = 1
+timeout_s = 600.0
+protocol = "batch"
+beads_per_batch = 32
+
+[sampling]
+temperature_kelvin = 300.0
+n_beads = 32
+dt_fs = 0.5
+tau0_fs = 100.0
+n_equil = 10000
+n_steps = 40000
+stride = 10
+seed = 14049
+
+[output]
+checkpoint_every = 10000
+cv_every = 20
+k_vir_atoms = "all"
+
+[[restraints]]
+kind = "dihedral"
+atoms = [0, 1, 6, 7]
+target_deg = 180
+half_width_deg = 40
+k_kcal_mol_rad2 = 50
+
+[[restraints]]
+kind = "distance_diff"
+atoms = [6, 7, 9, 7]
+target_angstrom = 0
+k_kcal_mol_angstrom2 = 0
+
+[[restraints]]
+kind = "dihedral"
+atoms = [1, 0, 8, 9]
+target_deg = 0
+k_kcal_mol_rad2 = 0
