@@ -41,7 +41,12 @@ fi
 echo "==> 3. Out-of-repo AIMNet2 venv (.venv-aimnet2, layered on pixi ml)"
 if [ ! -x ".venv-aimnet2/bin/python" ]; then
   pixi run -e ml python -m venv --system-site-packages .venv-aimnet2
-  pixi run -e ml .venv-aimnet2/bin/python -m pip install --no-deps aimnet
+  constraint=$(mktemp)
+  trap 'rm -f "$constraint"' EXIT
+  pixi run -e ml python -c 'import torch; print(f"torch=={torch.__version__.split(\"+\")[0]}")' >"$constraint"
+  pixi run -e ml .venv-aimnet2/bin/python -m pip install -c "$constraint" aimnet
+  rm -f "$constraint"
+  trap - EXIT
 fi
 pixi run -e ml .venv-aimnet2/bin/python - <<'PY'
 import sys

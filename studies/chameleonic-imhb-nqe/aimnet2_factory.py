@@ -29,6 +29,13 @@ def _load_aimnet2_calculator(model_name: str, device: str):
         return AIMNet2Calculator(model_name)
 
 
+def _to_f64_numpy(val) -> np.ndarray:
+    """Converts a CPU/CUDA torch.Tensor or array-like to a host float64 numpy array."""
+    if hasattr(val, "detach"):
+        val = val.detach().cpu().numpy()
+    return np.asarray(val, dtype=np.float64)
+
+
 def make_batch():
     """Returns a stateless batch callable fn(list[ase.Atoms]) -> (energies_eV [b], forces [b,N,3]).
 
@@ -43,6 +50,7 @@ def make_batch():
     default_dev = "cuda" if torch.cuda.is_available() else "cpu"
     device = os.environ.get("AIMNET2_DEVICE", default_dev)
     calc = _load_aimnet2_calculator(model_name, device)
+    run_eval = calc.eval if hasattr(calc, "eval") else calc
 
     def evaluate_batch(atoms_list):
         b = len(atoms_list)
@@ -61,9 +69,9 @@ def make_batch():
                 "numbers": numbers,
                 "charge": np.zeros(b, dtype=np.float64),
             }
-            out = calc.eval(data, forces=True)
-            energies = np.asarray(out["energy"], dtype=np.float64).reshape(b)
-            forces = np.asarray(out["forces"], dtype=np.float64).reshape(b, n, 3)
+            out = run_eval(data, forces=True)
+            energies = _to_f64_numpy(out["energy"]).reshape(b)
+            forces = _to_f64_numpy(out["forces"]).reshape(b, n, 3)
             return energies, forces
 
         # Periodic boxes: evaluate each bead with its orthorhombic cell, stateless.
@@ -76,9 +84,9 @@ def make_batch():
                 "charge": 0.0,
                 "cell": np.asarray(atoms.cell.array, dtype=np.float64),
             }
-            out = calc.eval(data, forces=True)
-            energies[m] = float(np.asarray(out["energy"]).reshape(-1)[0])
-            forces[m] = np.asarray(out["forces"], dtype=np.float64).reshape(n, 3)
+            out = run_eval(data, forces=True)
+            energies[m] = float(_to_f64_numpy(out["energy"]).reshape(-1)[0])
+            forces[m] = _to_f64_numpy(out["forces"]).reshape(n, 3)
         return energies, forces
 
     return evaluate_batch
