@@ -28,9 +28,19 @@ ase = "*"
 [feature.ml.pypi-dependencies]
 mace-torch = "*"
 
+# DFT/MP2 reference for studies/chameleonic-imhb-nqe Step 0 (owner-approved, 2026-12-21)
+[feature.dft.dependencies]
+python = "3.12.*"
+psi4 = "*"
+dftd3-python = "*"
+ase = "*"
+numpy = "*"
+scipy = "*"
+
 [environments]
 ref = { features = ["ref"], solve-group = "ref" }
 ml = { features = ["ml"], solve-group = "ml" }
+dft = { features = ["dft"], solve-group = "dft" }
 
 [tasks]
 test-validation = { cmd = "./scripts/check.sh", env = { CHECK_LONG = "1" } }
