@@ -20,7 +20,9 @@ STUDY_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(STUDY_DIR))
 
 from molecules import (
+    ALA_OPEN_SEEDS,
     MOLECULES,
+    build_ala,
     build_conformer,
     measure_cv,
     write_xyz,
@@ -78,6 +80,11 @@ def main() -> int:
             comment = f"{mol.label} {bname} {mol.primary_cv.name}={cv_val:.3f} {mons}"
             write_xyz(mol_dir / f"{bname}.xyz", mol.symbols, pos, comment)
             print(f"[basin] {key}/{bname}.xyz: {comment}")
+
+        if key == "ala":
+            for name, (phi, psi) in ALA_OPEN_SEEDS.items():
+                comment = f"{mol.label} open seed {name} phi={phi} psi={psi}"
+                write_xyz(mol_dir / f"open_{name}.xyz", mol.symbols, build_ala(phi, psi), comment)
 
         # Per-window starting geometries (analytical scan along CV; pimd-rs equilibrates each).
         for idx, target in enumerate(mol.umbrella_targets):

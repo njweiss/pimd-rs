@@ -6,7 +6,7 @@ positions_xyz = "studies/chameleonic-imhb-nqe/out/start/hap/w08.xyz"
 
 [potential]
 kind = "socket"
-address = "unix:/tmp/pimd-chameleon-u32-hap-w08.sock"
+address = "unix:/tmp/pimd-chameleon-tier0b_umbrella_p32-hap_w08.sock"
 n_clients = 1
 timeout_s = 600.0
 protocol = "batch"
@@ -20,7 +20,7 @@ tau0_fs = 100.0
 n_equil = 6000
 n_steps = 24000
 stride = 20
-seed = 14076
+seed = 15056
 
 [output]
 checkpoint_every = 6000

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate all Tier 0 (bench, 0a, 0b) pimd-rs TOML configs for the chameleonic IMHB study.
+"""Generate the Tier 0 and solvated-benchmark pimd-rs TOML configs for the chameleonic IMHB study.
 
 Every config uses the batched socket protocol (K-8) with n_clients = 1 and relative
 positions_xyz paths resolved from the repository root (matching docs/USAGE.md).
@@ -15,9 +15,14 @@ from pathlib import Path
 STUDY_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(STUDY_DIR))
 
+from build_boxes import BENCH_BOXES, SOLVENTS
 from molecules import (
+    ALA_OPEN_SEEDS,
+    ELEMENT_MASSES,
+    HD_RUN_NODES,
     LOBATTO_RUN_NODES,
     MOLECULES,
+    BasinSpec,
     CvSpec,
     MoleculeSpec,
 )
@@ -56,7 +61,8 @@ def _fmt_restraint(cv: CvSpec, target: float, k: float, half_width: float = 0.0)
 def render_config(
     *,
     title: str,
-    mol: MoleculeSpec,
+    n_atoms: int,
+    box_angstrom: float | None,
     xyz_rel: Path,
     masses: list[float],
     sock_path: str,
@@ -73,12 +79,14 @@ def render_config(
     k_vir_all: bool,
 ) -> str:
     traj_line = f"trajectory_every = {trajectory_every}\n" if trajectory_every else ""
+    box_line = f"box_angstrom = {box_angstrom:.6f}\n" if box_angstrom else ""
     k_vir_line = 'k_vir_atoms = "all"\n' if k_vir_all else ""
     restraints_block = "\n\n".join(restraints_toml)
     return (
         f"# {title}\n"
         "[system]\n"
-        f"n_atoms = {mol.n_atoms}\n"
+        f"n_atoms = {n_atoms}\n"
+        f"{box_line}"
         f"masses_amu = {_fmt_float_list(masses)}\n"
         f'positions_xyz = "{xyz_rel.as_posix()}"\n'
         "\n"
@@ -110,8 +118,16 @@ def render_config(
     )
 
 
-def _monitors_toml(mol: MoleculeSpec) -> list[str]:
-    return [_fmt_restraint(m, 0.0, 0.0) for m in mol.monitors]
+def _restraints_toml(mol: MoleculeSpec, primary: str) -> list[str]:
+    """Primary CV first (cv_0 of cv.csv), then the walls, then the k = 0 monitors."""
+    walls = [_fmt_restraint(w.cv, w.target, w.k, w.half_width) for w in mol.walls]
+    return [primary, *walls, *(_fmt_restraint(m, 0.0, 0.0) for m in mol.monitors)]
+
+
+def _basin_restraints(mol: MoleculeSpec, basin: BasinSpec) -> list[str]:
+    return _restraints_toml(
+        mol, _fmt_restraint(mol.primary_cv, basin.target, basin.k, basin.half_width)
+    )
 
 
 def _write(path: Path, text: str) -> None:
@@ -121,190 +137,168 @@ def _write(path: Path, text: str) -> None:
 
 def generate_all(config_root: Path = CONFIG_DIR) -> list[Path]:
     written: list[Path] = []
-    seed_counter = 14000
+    # 14001-14124 belong to the configs of commit 87134ef.
+    seed = 15000
 
-    def next_seed() -> int:
-        nonlocal seed_counter
-        seed_counter += 1
-        return seed_counter
+    def emit(set_name: str, name: str, mol: MoleculeSpec, *, title: str, **kw) -> None:
+        nonlocal seed
+        seed += 1
+        opts = {
+            "xyz_rel": START_REL / mol.key / "closed.xyz",
+            "masses": mol.masses_amu(),
+            "box_angstrom": None,
+            "trajectory_every": None,
+            "k_vir_all": True,
+            "checkpoint_every": 10_000,
+            "cv_every": 20,
+            "stride": 10,
+        } | kw
+        opts.setdefault("beads_per_batch", opts["n_beads"])
+        text = render_config(
+            title=title,
+            n_atoms=len(opts["masses"]),
+            sock_path=f"/tmp/pimd-chameleon-{set_name}-{name}.sock",
+            seed=seed,
+            **opts,
+        )
+        path = config_root / set_name / f"{name}.toml"
+        _write(path, text)
+        written.append(path)
 
-    # 1. Benchmark configs (100 steps on hap closed basin, P = 1 and P = 32)
     hap = MOLECULES["hap"]
+
     for p in (1, 32):
-        cfg = render_config(
+        emit(
+            "bench",
+            f"hap_p{p}",
+            hap,
             title=f"Tier 0 benchmark: hap closed, P={p}, 100 steps",
-            mol=hap,
-            xyz_rel=START_REL / "hap" / "closed.xyz",
-            masses=hap.masses_amu(1.0),
-            sock_path=f"/tmp/pimd-chameleon-bench-p{p}.sock",
             n_beads=p,
-            beads_per_batch=p,
             n_equil=20,
             n_steps=100,
-            stride=10,
-            cv_every=10,
             checkpoint_every=100,
-            trajectory_every=None,
-            seed=next_seed(),
-            restraints_toml=[
-                _fmt_restraint(
-                    hap.primary_cv,
-                    hap.closed_basin.target,
-                    hap.closed_basin.k,
-                    hap.closed_basin.half_width,
-                ),
-                *_monitors_toml(hap),
-            ],
-            k_vir_all=True,
+            restraints_toml=_basin_restraints(hap, hap.closed_basin),
         )
-        out = config_root / "bench" / f"hap_p{p}.toml"
-        _write(out, cfg)
-        written.append(out)
 
-    # 2. Tier 0a: Classical (P = 1) umbrella PMFs (5 ps equil + 45 ps prod = 90 000 steps)
+    # The step-count difference of the short and long runs removes the start-up time.
+    for box in BENCH_BOXES:
+        masses = hap.masses_amu() + [ELEMENT_MASSES[s] for s in SOLVENTS[box.solvent].symbols] * box.n
+        for chunk in (1, 2, 4, 8, 16, 32):
+            for tag, n_steps in (("short", 10), ("long", 40)):
+                emit(
+                    "bench_solvated",
+                    f"{box.name}_c{chunk:02d}_{tag}",
+                    hap,
+                    title=f"Solvated benchmark: hap + {box.n} {box.solvent}, P=32, chunk {chunk}",
+                    xyz_rel=START_REL / "boxes" / f"{box.name}.xyz",
+                    masses=masses,
+                    box_angstrom=box.side_angstrom,
+                    n_beads=32,
+                    beads_per_batch=chunk,
+                    n_equil=5,
+                    n_steps=n_steps,
+                    cv_every=10,
+                    checkpoint_every=n_steps,
+                    k_vir_all=False,
+                    restraints_toml=_basin_restraints(hap, hap.closed_basin),
+                )
+
     for key, mol in MOLECULES.items():
         for idx, target in enumerate(mol.umbrella_targets):
-            cfg = render_config(
+            umbrella = {
+                "xyz_rel": START_REL / key / f"w{idx:02d}.xyz",
+                "stride": 20,
+                "restraints_toml": _restraints_toml(
+                    mol, _fmt_restraint(mol.primary_cv, target, mol.umbrella_k)
+                ),
+            }
+            emit(
+                "tier0a_umbrella_p1",
+                f"{key}_w{idx:02d}",
+                mol,
                 title=f"Tier 0a P=1 umbrella: {mol.label} w{idx:02d} target={target}",
-                mol=mol,
-                xyz_rel=START_REL / key / f"w{idx:02d}.xyz",
-                masses=mol.masses_amu(1.0),
-                sock_path=f"/tmp/pimd-chameleon-u1-{key}-w{idx:02d}.sock",
                 n_beads=1,
-                beads_per_batch=1,
-                n_equil=10_000,   # 5 ps
-                n_steps=90_000,   # 45 ps
-                stride=20,        # 10 fs
-                cv_every=20,      # 10 fs -> 4500 CV samples/window
+                n_equil=10_000,  # 5 ps
+                n_steps=90_000,  # 45 ps
                 checkpoint_every=15_000,
-                trajectory_every=None,
-                seed=next_seed(),
-                restraints_toml=[
-                    _fmt_restraint(mol.primary_cv, target, mol.umbrella_k),
-                    *_monitors_toml(mol),
-                ],
                 k_vir_all=False,
+                **umbrella,
             )
-            out = config_root / "tier0a_umbrella_p1" / f"{key}_w{idx:02d}.toml"
-            _write(out, cfg)
-            written.append(out)
+            emit(
+                "tier0b_umbrella_p32",
+                f"{key}_w{idx:02d}",
+                mol,
+                title=f"Tier 0b P=32 umbrella: {mol.label} w{idx:02d} target={target}",
+                n_beads=32,
+                n_equil=6_000,  # 3 ps
+                n_steps=24_000,  # 12 ps
+                checkpoint_every=6_000,
+                **umbrella,
+            )
 
-    # 3. Tier 0a: Solute-H 5-point Gauss-Lobatto mass-TI at P = 32 (5 ps equil + 20 ps prod)
-    for key, mol in MOLECULES.items():
         for basin in (mol.closed_basin, mol.open_basin):
+            common = {
+                "xyz_rel": START_REL / key / f"{basin.name}.xyz",
+                "restraints_toml": _basin_restraints(mol, basin),
+                "n_equil": 10_000,  # 5 ps
+            }
             for tag, lam in LOBATTO_RUN_NODES:
-                # Save sparse trajectory on physical lambda=1 runs for f64 re-eval spot check.
-                traj_every = 2000 if tag == "l4" else None
-                cfg = render_config(
+                emit(
+                    "tier0a_massti_p32",
+                    f"{key}_{basin.name}_{tag}",
+                    mol,
                     title=(
-                        f"Tier 0a mass-TI (solute H): {mol.label} {basin.name} "
+                        f"Tier 0a mass-TI (all solute atoms): {mol.label} {basin.name} "
                         f"{tag} (lambda={lam:.6f}), P=32"
                     ),
-                    mol=mol,
-                    xyz_rel=START_REL / key / f"{basin.name}.xyz",
-                    masses=mol.masses_amu(lam, scale_all_atoms=False),
-                    sock_path=f"/tmp/pimd-chameleon-ti-{key}-{basin.name}-{tag}.sock",
+                    masses=mol.masses_amu(lam),
                     n_beads=32,
-                    beads_per_batch=32,
-                    n_equil=10_000,   # 5 ps
-                    n_steps=40_000,   # 20 ps
-                    stride=10,        # 5 fs -> 4000 K_vir samples
-                    cv_every=20,
-                    checkpoint_every=10_000,
-                    trajectory_every=traj_every,
-                    seed=next_seed(),
-                    restraints_toml=[
-                        _fmt_restraint(mol.primary_cv, basin.target, basin.k, basin.half_width),
-                        *_monitors_toml(mol),
-                    ],
-                    k_vir_all=True,
+                    n_steps=40_000,  # 20 ps
+                    # lambda = 1 frames are re-evaluated in float64 as a spot check.
+                    trajectory_every=2000 if tag == "l4" else None,
+                    **common,
                 )
-                out = config_root / "tier0a_massti_p32" / f"{key}_{basin.name}_{tag}.toml"
-                _write(out, cfg)
-                written.append(out)
+                if mol is hap:
+                    emit(
+                        "tier0b_checks",
+                        f"hap_p16_{basin.name}_{tag}",
+                        mol,
+                        title=f"Tier 0b P=16 check: hap {basin.name} {tag} (lambda={lam:.6f})",
+                        masses=mol.masses_amu(lam),
+                        n_beads=16,
+                        n_steps=40_000,
+                        **common,
+                    )
+            for tag, lam in HD_RUN_NODES:
+                emit(
+                    "tier0a_isotope_p32",
+                    f"{key}_{basin.name}_{tag}",
+                    mol,
+                    title=(
+                        f"Tier 0a D -> H path (exchangeable H): {mol.label} {basin.name} "
+                        f"{tag} (lambda={lam:.6f}), P=32"
+                    ),
+                    masses=mol.masses_amu(lam, mol.exchangeable_h),
+                    n_beads=32,
+                    n_steps=20_000,  # 10 ps
+                    **common,
+                )
 
-    # 4. Tier 0b: Gas-phase P = 32 umbrella PMFs (3 ps equil + 12 ps prod = 24 000 steps)
-    for key, mol in MOLECULES.items():
-        for idx, target in enumerate(mol.umbrella_targets):
-            cfg = render_config(
-                title=f"Tier 0b P=32 umbrella: {mol.label} w{idx:02d} target={target}",
-                mol=mol,
-                xyz_rel=START_REL / key / f"w{idx:02d}.xyz",
-                masses=mol.masses_amu(1.0),
-                sock_path=f"/tmp/pimd-chameleon-u32-{key}-w{idx:02d}.sock",
-                n_beads=32,
-                beads_per_batch=32,
-                n_equil=6_000,    # 3 ps
-                n_steps=24_000,   # 12 ps
-                stride=20,
-                cv_every=20,      # 1200 CV samples/window
-                checkpoint_every=6_000,
-                trajectory_every=None,
-                seed=next_seed(),
-                restraints_toml=[
-                    _fmt_restraint(mol.primary_cv, target, mol.umbrella_k),
-                    *_monitors_toml(mol),
-                ],
-                k_vir_all=True,
-            )
-            out = config_root / "tier0b_umbrella_p32" / f"{key}_w{idx:02d}.toml"
-            _write(out, cfg)
-            written.append(out)
-
-    # 5. Tier 0b convergence checks on 2-hydroxyacetophenone:
-    #    (a) P = 16 mass-TI (checks P-convergence of K_vir vs P = 32)
-    #    (b) All-atom mass-TI at P = 32 (checks heavy-atom NQE vs H-only)
-    for basin in (hap.closed_basin, hap.open_basin):
-        for tag, lam in LOBATTO_RUN_NODES:
-            cfg_p16 = render_config(
-                title=f"Tier 0b P=16 convergence check: hap {basin.name} {tag} (lambda={lam:.6f})",
-                mol=hap,
-                xyz_rel=START_REL / "hap" / f"{basin.name}.xyz",
-                masses=hap.masses_amu(lam, scale_all_atoms=False),
-                sock_path=f"/tmp/pimd-chameleon-p16-hap-{basin.name}-{tag}.sock",
-                n_beads=16,
-                beads_per_batch=16,
-                n_equil=10_000,
-                n_steps=40_000,
-                stride=10,
-                cv_every=20,
-                checkpoint_every=10_000,
-                trajectory_every=None,
-                seed=next_seed(),
-                restraints_toml=[
-                    _fmt_restraint(hap.primary_cv, basin.target, basin.k, basin.half_width),
-                    *_monitors_toml(hap),
-                ],
-                k_vir_all=True,
-            )
-            out_p16 = config_root / "tier0b_checks" / f"hap_p16_{basin.name}_{tag}.toml"
-            _write(out_p16, cfg_p16)
-            written.append(out_p16)
-
-            cfg_all = render_config(
-                title=f"Tier 0b all-atom mass-TI check: hap {basin.name} {tag} (lambda={lam:.6f})",
-                mol=hap,
-                xyz_rel=START_REL / "hap" / f"{basin.name}.xyz",
-                masses=hap.masses_amu(lam, scale_all_atoms=True),
-                sock_path=f"/tmp/pimd-chameleon-all-hap-{basin.name}-{tag}.sock",
-                n_beads=32,
-                beads_per_batch=32,
-                n_equil=10_000,
-                n_steps=40_000,
-                stride=10,
-                cv_every=20,
-                checkpoint_every=10_000,
-                trajectory_every=None,
-                seed=next_seed(),
-                restraints_toml=[
-                    _fmt_restraint(hap.primary_cv, basin.target, basin.k, basin.half_width),
-                    *_monitors_toml(hap),
-                ],
-                k_vir_all=True,
-            )
-            out_all = config_root / "tier0b_checks" / f"hap_allatom_{basin.name}_{tag}.toml"
-            _write(out_all, cfg_all)
-            written.append(out_all)
+    ala = MOLECULES["ala"]
+    for name in ALA_OPEN_SEEDS:
+        emit(
+            "tier0a_seeds_p1",
+            f"ala_open_{name}",
+            ala,
+            title=f"Tier 0a P=1 open-basin run of {ala.label} started from {name}",
+            xyz_rel=START_REL / "ala" / f"open_{name}.xyz",
+            n_beads=1,
+            n_equil=10_000,
+            n_steps=400_000,  # 200 ps
+            checkpoint_every=50_000,
+            k_vir_all=False,
+            restraints_toml=_basin_restraints(ala, ala.open_basin),
+        )
 
     return written
 

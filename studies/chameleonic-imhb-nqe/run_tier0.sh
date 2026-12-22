@@ -2,10 +2,11 @@
 # Resumable Tier 0 runner for studies/chameleonic-imhb-nqe.
 #
 # Usage (from repository root):
-#   ./studies/chameleonic-imhb-nqe/run_tier0.sh <bench|0a|0b> [mace24|mace23s|aimnet2]
+#   ./studies/chameleonic-imhb-nqe/run_tier0.sh <bench|bench-solvated|0a|0b> [mace24|mace23s|aimnet2]
 #
 # Examples:
 #   ./studies/chameleonic-imhb-nqe/run_tier0.sh bench mace24
+#   ./studies/chameleonic-imhb-nqe/run_tier0.sh bench-solvated mace24
 #   ./studies/chameleonic-imhb-nqe/run_tier0.sh 0a mace24
 #   ./studies/chameleonic-imhb-nqe/run_tier0.sh 0a aimnet2
 #   ./studies/chameleonic-imhb-nqe/run_tier0.sh 0a mace23s
@@ -13,7 +14,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-STAGE="${1:?usage: $0 <bench|0a|0b> [mace24|mace23s|aimnet2]}"
+STAGE="${1:?usage: $0 <bench|bench-solvated|0a|0b> [mace24|mace23s|aimnet2]}"
 MODEL="${2:-mace24}"
 STUDY="studies/chameleonic-imhb-nqe"
 ENGINE="target/release/pimd-rs"
@@ -102,6 +103,11 @@ run_one() {
   addr=$(extract_field "$cfg" "address")
   sock="${addr#unix:}"
 
+  if [ -f "$out/config.toml" ] && ! cmp -s "$cfg" "$out/config.toml"; then
+    echo "ERROR: $out was produced by a different config; move it aside first." >&2
+    return 1
+  fi
+
   if is_complete "$out" "$n_steps"; then
     echo "[skip] $MODEL/$set_name/$run_name (complete at step $n_steps)"
     return 0
@@ -126,12 +132,18 @@ run_one() {
   rm -f "$sock"
   start_client "$cfg" "$addr" "$out/client.log"
 
-  local t0 t1 wall
+  local t0 t1 wall status=0
   t0=$(date +%s.%N)
   RAYON_NUM_THREADS=4 "$ENGINE" "$cfg" --out "$out" "${restart_args[@]}" \
-    >>"$out/stdout.log" 2>&1
+    >>"$out/stdout.log" 2>&1 || status=$?
   t1=$(date +%s.%N)
 
+  if [ "$status" -ne 0 ]; then
+    cleanup_client
+    rm -f "$sock"
+    echo "ERROR: engine exited with $status; see $out/stdout.log and client.log" >&2
+    return "$status"
+  fi
   wait "$CLIENT_PID" 2>/dev/null || true
   CLIENT_PID=""
   rm -f "$sock"
@@ -148,12 +160,18 @@ case "$STAGE" in
       run_one "$cfg"
     done
     ;;
+  bench-solvated)
+    # A chunk that does not fit in GPU memory fails; the remaining chunks still run.
+    for cfg in "$STUDY"/configs/bench_solvated/*.toml; do
+      run_one "$cfg" || echo "[failed] $cfg"
+    done
+    ;;
   0a)
-    for cfg in "$STUDY"/configs/tier0a_massti_p32/*.toml; do
+    for cfg in "$STUDY"/configs/tier0a_massti_p32/*.toml "$STUDY"/configs/tier0a_isotope_p32/*.toml; do
       run_one "$cfg"
     done
     if [ "$MODEL" = "mace24" ]; then
-      for cfg in "$STUDY"/configs/tier0a_umbrella_p1/*.toml; do
+      for cfg in "$STUDY"/configs/tier0a_umbrella_p1/*.toml "$STUDY"/configs/tier0a_seeds_p1/*.toml; do
         run_one "$cfg"
       done
     fi
@@ -164,7 +182,7 @@ case "$STAGE" in
     done
     ;;
   *)
-    echo "ERROR: unknown stage '$STAGE' (expected bench, 0a, or 0b)" >&2
+    echo "ERROR: unknown stage '$STAGE' (expected bench, bench-solvated, 0a, or 0b)" >&2
     exit 1
     ;;
 esac

@@ -1,12 +1,12 @@
-# Tier 0b all-atom mass-TI check: hap closed l1 (lambda=0.172673)
+# Tier 0a D -> H path (exchangeable H): 2-hydroxyacetophenone closed d3 (lambda=0.967021), P=32
 [system]
 n_atoms = 18
-masses_amu = [402.8371084, 402.8371084, 402.8371084, 402.8371084, 402.8371084, 402.8371084, 536.5906999, 33.8014588, 402.8371084, 536.5906999, 402.8371084, 33.8014588, 33.8014588, 33.8014588, 33.8014588, 33.8014588, 33.8014588, 33.8014588]
+masses_amu = [12.011, 12.011, 12.011, 12.011, 12.011, 12.011, 15.999, 1.077738175, 12.011, 15.999, 12.011, 1.007825032, 1.007825032, 1.007825032, 1.007825032, 1.007825032, 1.007825032, 1.007825032]
 positions_xyz = "studies/chameleonic-imhb-nqe/out/start/hap/closed.xyz"
 
 [potential]
 kind = "socket"
-address = "unix:/tmp/pimd-chameleon-all-hap-closed-l1.sock"
+address = "unix:/tmp/pimd-chameleon-tier0a_isotope_p32-hap_closed_d3.sock"
 n_clients = 1
 timeout_s = 600.0
 protocol = "batch"
@@ -18,9 +18,9 @@ n_beads = 32
 dt_fs = 0.5
 tau0_fs = 100.0
 n_equil = 10000
-n_steps = 40000
+n_steps = 20000
 stride = 10
-seed = 14110
+seed = 15075
 
 [output]
 checkpoint_every = 10000

@@ -52,6 +52,21 @@ LOBATTO_RUN_NODES: tuple[tuple[str, float], ...] = (
     ("l4", LOBATTO_5_NODES[4]),
 )
 
+# 3-point Gauss-Legendre quadrature on [LAMBDA_D, 1] for the D -> H path of the exchangeable
+# protons: m(lambda) = m_H / lambda^2 runs from deuterium to protium.
+_HD_MID = 0.5 * (1.0 + LAMBDA_D)
+_HD_HALF = 0.5 * (1.0 - LAMBDA_D)
+HD_RUN_NODES: tuple[tuple[str, float], ...] = (
+    ("d1", _HD_MID - _HD_HALF * math.sqrt(0.6)),
+    ("d2", _HD_MID),
+    ("d3", _HD_MID + _HD_HALF * math.sqrt(0.6)),
+)
+HD_WEIGHTS: tuple[float, ...] = (
+    _HD_HALF * 5.0 / 9.0,
+    _HD_HALF * 8.0 / 9.0,
+    _HD_HALF * 5.0 / 9.0,
+)
+
 
 @dataclass(frozen=True)
 class CvSpec:
@@ -73,6 +88,16 @@ class BasinSpec:
 
 
 @dataclass(frozen=True)
+class WallSpec:
+    """Flat-bottom restraint applied to every run of a molecule."""
+
+    cv: CvSpec
+    target: float
+    half_width: float
+    k: float
+
+
+@dataclass(frozen=True)
 class MoleculeSpec:
     """Complete definition of one study solute."""
 
@@ -83,27 +108,24 @@ class MoleculeSpec:
     monitors: tuple[CvSpec, ...]
     imhb_h_index: int
     h_indices: tuple[int, ...]
+    exchangeable_h: tuple[int, ...]
     umbrella_targets: tuple[float, ...]
     umbrella_k: float
     closed_basin: BasinSpec
     open_basin: BasinSpec
+    walls: tuple[WallSpec, ...] = ()
 
     @property
     def n_atoms(self) -> int:
         return len(self.symbols)
 
-    def masses_amu(self, lam: float = 1.0, scale_all_atoms: bool = False) -> list[float]:
-        """Per-atom masses (amu) at mass-TI parameter lambda in (0, 1].
-
-        m_i(lambda) = m_i / lambda^2 for scaled atoms (all solute H by default; all solute
-        atoms when scale_all_atoms=True).
-        """
+    def masses_amu(self, lam: float = 1.0, atoms: tuple[int, ...] | None = None) -> list[float]:
+        """Per-atom masses (amu) with m_i(lambda) = m_i / lambda^2 for `atoms` (default: all)."""
         if not (0.0 < lam <= 1.0):
             raise ValueError(f"lambda must be in (0, 1], got {lam}")
-        inv_lam2 = 1.0 / (lam * lam)
-        scaled = set(range(self.n_atoms)) if scale_all_atoms else set(self.h_indices)
+        scaled = set(range(self.n_atoms)) if atoms is None else set(atoms)
         return [
-            ELEMENT_MASSES[sym] * (inv_lam2 if i in scaled else 1.0)
+            ELEMENT_MASSES[sym] / (lam * lam if i in scaled else 1.0)
             for i, sym in enumerate(self.symbols)
         ]
 
@@ -317,6 +339,7 @@ MOLECULES: dict[str, MoleculeSpec] = {
         ),
         imhb_h_index=7,
         h_indices=(7, 11, 12, 13, 14, 15, 16, 17),
+        exchangeable_h=(7,),
         umbrella_targets=tuple(float(a) for a in range(0, 181, 15)),
         umbrella_k=40.0,
         closed_basin=BasinSpec("closed", target=0.0, half_width=40.0, k=50.0),
@@ -337,6 +360,7 @@ MOLECULES: dict[str, MoleculeSpec] = {
         ),
         imhb_h_index=10,
         h_indices=(10, 12, 13, 14, 15, 16, 17, 18),
+        exchangeable_h=(10,),
         umbrella_targets=tuple(float(a) for a in range(0, 181, 15)),
         umbrella_k=30.0,
         closed_basin=BasinSpec("closed", target=0.0, half_width=40.0, k=40.0),
@@ -351,21 +375,24 @@ MOLECULES: dict[str, MoleculeSpec] = {
             "H", "H", "H", "H", "H", "H", "H", "H", "H",
         ),
         primary_cv=CvSpec("c7_distance", "distance", (2, 9)),
-        monitors=(
-            CvSpec("phi", "dihedral", (1, 3, 5, 6)),
-            CvSpec("psi", "dihedral", (3, 5, 6, 8)),
-        ),
+        monitors=(CvSpec("psi", "dihedral", (3, 5, 6, 8)),),
         imhb_h_index=9,
         h_indices=(4, 9, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21),
-        umbrella_targets=tuple(round(1.8 + 0.2 * k, 1) for k in range(15)),
+        exchangeable_h=(4, 9),
+        umbrella_targets=tuple(round(1.8 + 0.2 * k, 1) for k in range(20)),
         umbrella_k=20.0,
-        # Asymmetric flat-bottom walls using symmetric target +/- half_width:
-        # closed: d <= 2.5 A -> target=1.25, half_width=1.25 (zero force for [0, 2.5] A)
-        # open:   d >= 4.2 A -> target=5.6,  half_width=1.4  (zero force for [4.2, 7.0] A)
+        # closed: d <= 2.5 A (zero force on [0, 2.5]); open: d > 2.5 A (zero force on [2.5, 10]).
         closed_basin=BasinSpec("closed", target=1.25, half_width=1.25, k=30.0),
-        open_basin=BasinSpec("open", target=5.6, half_width=1.4, k=30.0),
+        open_basin=BasinSpec("open", target=6.25, half_width=3.75, k=30.0),
+        # phi in [-200, 0] deg excludes C7ax and alpha-L.
+        walls=(
+            WallSpec(CvSpec("phi", "dihedral", (1, 3, 5, 6)), target=-100.0, half_width=100.0, k=50.0),
+        ),
     ),
 }
+
+# Starting (phi, psi) of the two seeds whose open-basin populations must agree (Ac-Ala-NHMe).
+ALA_OPEN_SEEDS: dict[str, tuple[float, float]] = {"ppii": (-75.0, 145.0), "alphar": (-65.0, -42.0)}
 
 
 def write_xyz(path, symbols: tuple[str, ...], pos: np.ndarray, comment: str = "") -> None:

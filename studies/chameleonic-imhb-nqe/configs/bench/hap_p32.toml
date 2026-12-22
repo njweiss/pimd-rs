@@ -6,7 +6,7 @@ positions_xyz = "studies/chameleonic-imhb-nqe/out/start/hap/closed.xyz"
 
 [potential]
 kind = "socket"
-address = "unix:/tmp/pimd-chameleon-bench-p32.sock"
+address = "unix:/tmp/pimd-chameleon-bench-hap_p32.sock"
 n_clients = 1
 timeout_s = 600.0
 protocol = "batch"
@@ -20,11 +20,11 @@ tau0_fs = 100.0
 n_equil = 20
 n_steps = 100
 stride = 10
-seed = 14002
+seed = 15002
 
 [output]
 checkpoint_every = 100
-cv_every = 10
+cv_every = 20
 k_vir_atoms = "all"
 
 [[restraints]]

@@ -1,12 +1,12 @@
-# Tier 0b P=16 convergence check: hap closed l2 (lambda=0.500000)
+# Tier 0b P=16 check: hap closed l2 (lambda=0.500000)
 [system]
 n_atoms = 18
-masses_amu = [12.011, 12.011, 12.011, 12.011, 12.011, 12.011, 15.999, 4.031300128, 12.011, 15.999, 12.011, 4.031300128, 4.031300128, 4.031300128, 4.031300128, 4.031300128, 4.031300128, 4.031300128]
+masses_amu = [48.044, 48.044, 48.044, 48.044, 48.044, 48.044, 63.996, 4.031300128, 48.044, 63.996, 48.044, 4.031300128, 4.031300128, 4.031300128, 4.031300128, 4.031300128, 4.031300128, 4.031300128]
 positions_xyz = "studies/chameleonic-imhb-nqe/out/start/hap/closed.xyz"
 
 [potential]
 kind = "socket"
-address = "unix:/tmp/pimd-chameleon-p16-hap-closed-l2.sock"
+address = "unix:/tmp/pimd-chameleon-tier0b_checks-hap_p16_closed_l2.sock"
 n_clients = 1
 timeout_s = 600.0
 protocol = "batch"
@@ -20,7 +20,7 @@ tau0_fs = 100.0
 n_equil = 10000
 n_steps = 40000
 stride = 10
-seed = 14111
+seed = 15068
 
 [output]
 checkpoint_every = 10000

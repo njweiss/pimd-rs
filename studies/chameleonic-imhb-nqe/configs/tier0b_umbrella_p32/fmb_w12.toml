@@ -6,7 +6,7 @@ positions_xyz = "studies/chameleonic-imhb-nqe/out/start/fmb/w12.xyz"
 
 [potential]
 kind = "socket"
-address = "unix:/tmp/pimd-chameleon-u32-fmb-w12.sock"
+address = "unix:/tmp/pimd-chameleon-tier0b_umbrella_p32-fmb_w12.sock"
 n_clients = 1
 timeout_s = 600.0
 protocol = "batch"
@@ -20,7 +20,7 @@ tau0_fs = 100.0
 n_equil = 6000
 n_steps = 24000
 stride = 20
-seed = 14093
+seed = 15112
 
 [output]
 checkpoint_every = 6000
